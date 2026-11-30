@@ -57,7 +57,7 @@ fi
 DIRTY=$(git diff --name-only HEAD | grep -v '^backend/public/uploads/' || true)
 LOST=""
 while IFS= read -r f; do
-  [ -n "$f" ] && ! git diff --quiet "$NEW" -- "$f" && LOST+="$f"$'\n'
+  [ -n "$f" ] && ! git diff --quiet --ignore-cr-at-eol "$NEW" -- "$f" && LOST+="$f"$'\n' # CRLF-only = same code
 done <<< "$DIRTY"
 # Untracked server files that incoming commits add (git would refuse to overwrite them):
 # uploads → server copy wins (restored from snapshot after merge); code → must be identical.
@@ -66,7 +66,7 @@ while IFS= read -r f; do
   [ -n "$f" ] && [ -e "$f" ] || continue
   case "$f" in
     backend/public/uploads/*) CLASH+="$f"$'\n' ;;
-    *) if git show "$NEW:$f" | cmp -s - "$f"; then CLASH+="$f"$'\n'; else LOST+="$f"$'\n'; fi ;;
+    *) if git show "$NEW:$f" | diff -q --strip-trailing-cr - "$f" > /dev/null; then CLASH+="$f"$'\n'; else LOST+="$f"$'\n'; fi ;;
   esac
 done <<< "$(git diff --name-only --diff-filter=A "$OLD" "$NEW")"
 [ -n "$LOST" ] && { printf '%s' "$LOST"; die "server has edits that are not in origin/$BRANCH (listed above). Commit & push them first."; }

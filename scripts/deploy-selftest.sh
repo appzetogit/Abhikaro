@@ -64,6 +64,10 @@ check "server hotfix untouched" 'grep -q hotfix "$APP/backend/a.js"'
 cd "$D/seed"; echo 'console.log("hotfix")' > backend/a.js; push hotfix-committed
 check "server edit already in GitHub deploys" '[ "$(deploy)" = 0 ] && [ "$(head_)" = "$(origin_)" ] && git -C "$APP" diff --quiet HEAD -- backend/a.js'
 
+printf 'const y = 2\r\n' > "$APP/backend/a.js" # server copy made on Windows (CRLF)
+cd "$D/seed"; echo 'const y = 2' > backend/a.js; push crlf
+check "CRLF-only server copy is not treated as a lost edit" '[ "$(deploy)" = 0 ] && [ "$(head_)" = "$(origin_)" ]'
+
 cd "$D/seed"; mkdir -p docs; echo 'export default {}' > docs/vite.config.js; push cfg
 export ALLOW_CONFIG_CHANGES=1
 check "reviewed config change deploys with ALLOW_CONFIG_CHANGES=1" '[ "$(deploy)" = 0 ] && [ "$(head_)" = "$(origin_)" ]'
