@@ -3,6 +3,7 @@ import Restaurant from '../models/Restaurant.js';
 import mongoose from 'mongoose';
 import { successResponse, errorResponse } from '../../../shared/utils/response.js';
 import asyncHandler from '../../../shared/middleware/asyncHandler.js';
+import RestaurantCommission, { applyMarkup } from '../../admin/models/RestaurantCommission.js';
 
 // Create/Activate offer
 export const createOffer = asyncHandler(async (req, res) => {
@@ -337,7 +338,8 @@ export const getCouponsByItemIdPublic = asyncHandler(async (req, res) => {
 
   console.log(`[COUPONS-PUBLIC] Found ${validOffers.length} valid offers after date filtering`);
 
-  // Extract coupons for this specific item
+  // Extract coupons for this specific item (customer prices = admin markup applied)
+  const pct = await RestaurantCommission.getMarkupPercent(restaurantObjectId);
   const coupons = [];
   validOffers.forEach(offer => {
     offer.items.forEach(item => {
@@ -345,8 +347,8 @@ export const getCouponsByItemIdPublic = asyncHandler(async (req, res) => {
         coupons.push({
           couponCode: item.couponCode,
           discountPercentage: item.discountPercentage,
-          originalPrice: item.originalPrice,
-          discountedPrice: item.discountedPrice,
+          originalPrice: applyMarkup(item.originalPrice, pct),
+          discountedPrice: applyMarkup(item.discountedPrice, pct),
           minOrderValue: offer.minOrderValue || 0,
           discountType: offer.discountType,
           startDate: offer.startDate,
@@ -389,8 +391,19 @@ export const getPublicOffers = asyncHandler(async (req, res) => {
 
     // Filter by date validity and flatten to show dishes with offers
     const offerDishes = [];
-    
+    const pctMap = await RestaurantCommission.getMarkupPercentMap(
+      offers.filter((o) => o.restaurant?._id).map((o) => o.restaurant._id),
+    );
+
     offers.forEach((offer) => {
+      if (offer.restaurant?._id) {
+        const pct = pctMap.get(String(offer.restaurant._id));
+        offer.items = (offer.items || []).map((it) => ({
+          ...it,
+          originalPrice: applyMarkup(it.originalPrice, pct),
+          discountedPrice: applyMarkup(it.discountedPrice, pct),
+        }));
+      }
       // Check if offer is valid (date-wise)
       const startDate = offer.startDate ? new Date(offer.startDate) : null;
       const endDate = offer.endDate ? new Date(offer.endDate) : null;

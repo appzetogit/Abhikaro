@@ -120,112 +120,120 @@ restaurantCommissionSchema.index({ status: 1 });
 restaurantCommissionSchema.index({ createdAt: -1 });
 restaurantCommissionSchema.index({ createdBy: 1 });
 
-// Method to calculate commission for an order amount
-restaurantCommissionSchema.methods.calculateCommission = function(orderAmount) {
-  if (!this.status) {
-    return {
-      commission: 0,
-      type: 'amount',
-      value: 0,
-      rule: null,
-      message: 'Commission is disabled for this restaurant'
-    };
-  }
+/**
+ * MARKUP MODEL: the admin commission is added ON TOP of the restaurant's price.
+ * Restaurant sets ₹100, commission 20% → customer sees ₹120, restaurant earns ₹100,
+ * admin earns ₹20 (+ GST/platform/delivery margin, handled in settlement).
+ */
+export const DEFAULT_MARKUP_PERCENT = 30; // restaurants with no commission saved
 
-  // Sort rules by priority (descending) and then by minOrderAmount (ascending)
-  const sortedRules = [...this.commissionRules]
-    .filter(rule => rule.isActive)
-    .sort((a, b) => {
-      if (b.priority !== a.priority) {
-        return b.priority - a.priority;
-      }
-      return a.minOrderAmount - b.minOrderAmount;
-    });
+export const markupPercentOf = (doc) => {
+  if (!doc) return DEFAULT_MARKUP_PERCENT;
+  if (doc.status === false) return 0;
+  return doc.defaultCommission?.type === 'percentage' ? Number(doc.defaultCommission.value) || 0 : 0;
+};
 
-  // Find matching rule
-  let matchingRule = null;
-  for (const rule of sortedRules) {
-    if (orderAmount >= rule.minOrderAmount) {
-      if (rule.maxOrderAmount === null || orderAmount <= rule.maxOrderAmount) {
-        matchingRule = rule;
-        break;
-      }
-    }
-  }
+// Customer-facing price. Rounded to whole rupees like the rest of the bill.
+export const applyMarkup = (price, pct) => {
+  const n = Number(price);
+  return n > 0 && pct > 0 ? Math.round(n * (1 + pct / 100)) : price;
+};
 
-  // Calculate commission
-  let commission = 0;
-  let commissionType = 'amount';
-  let commissionValue = 0;
+// Inverse of applyMarkup: customer price → restaurant price.
+// Exact for whole-rupee restaurant prices (round(x*k)/k is within 0.5 of x); else 2 decimals.
+export const removeMarkup = (price, pct) => {
+  const n = Number(price);
+  if (!(n > 0) || !(pct > 0)) return price;
+  const k = 1 + pct / 100;
+  const whole = Math.round(n / k);
+  return Math.round(whole * k) === n ? whole : Math.round((n / k) * 100) / 100;
+};
 
-  if (matchingRule) {
-    commissionType = matchingRule.type;
-    commissionValue = matchingRule.value;
-    
-    if (matchingRule.type === 'percentage') {
-      commission = (orderAmount * matchingRule.value) / 100;
-    } else {
-      commission = matchingRule.value;
-    }
-  } else {
-    // Use default commission
-    commissionType = this.defaultCommission.type;
-    commissionValue = this.defaultCommission.value;
-    
-    if (this.defaultCommission.type === 'percentage') {
-      commission = (orderAmount * this.defaultCommission.value) / 100;
-    } else {
-      commission = this.defaultCommission.value;
-    }
-  }
+// Admin share of a customer-facing (marked-up) amount; restaurant keeps amount - share.
+export const markupShare = (amount, pct) => {
+  const n = Number(amount) || 0;
+  return pct > 0 ? Math.round((n - n / (1 + pct / 100)) * 100) / 100 : 0;
+};
 
+const markupItem = (item, pct) => ({
+  ...item,
+  price: applyMarkup(item.price, pct),
+  ...(item.originalPrice ? { originalPrice: applyMarkup(item.originalPrice, pct) } : {}),
+  ...(item.discountType === 'Fixed' && item.discountAmount ? { discountAmount: applyMarkup(item.discountAmount, pct) } : {}),
+  ...(Array.isArray(item.variations) ? { variations: item.variations.map((v) => ({ ...v, price: applyMarkup(v.price, pct) })) } : {}),
+});
+
+// Returns a copy of a (lean) menu with customer-facing prices. Never save the result.
+export const markupMenu = (menu, pct) => {
+  if (!menu || !(pct > 0)) return menu;
+  const items = (list) => (Array.isArray(list) ? list.map((i) => markupItem(i, pct)) : list);
   return {
-    commission: Math.round(commission * 100) / 100, // Round to 2 decimal places
-    type: commissionType,
-    value: commissionValue,
-    orderAmount: orderAmount,
-    rule: matchingRule,
-    defaultUsed: !matchingRule,
-    breakdown: {
-      orderAmount: orderAmount,
-      commissionType: commissionType,
-      commissionValue: commissionValue,
-      calculatedCommission: commission
-    }
+    ...menu,
+    ...(Array.isArray(menu.sections) ? {
+      sections: menu.sections.map((s) => ({
+        ...s,
+        items: items(s.items),
+        ...(Array.isArray(s.subsections) ? { subsections: s.subsections.map((ss) => ({ ...ss, items: items(ss.items) })) } : {}),
+      })),
+    } : {}),
+    ...(Array.isArray(menu.addons) ? { addons: menu.addons.map((a) => ({ ...a, price: applyMarkup(a.price, pct) })) } : {}),
+  };
+};
+
+// Commission = admin markup share of a customer-facing amount
+restaurantCommissionSchema.methods.calculateCommission = function(orderAmount) {
+  const value = markupPercentOf(this);
+  const commission = markupShare(orderAmount, value);
+  return {
+    commission,
+    type: 'percentage',
+    value,
+    orderAmount,
+    rule: null,
+    defaultUsed: true,
+    breakdown: { orderAmount, commissionType: 'percentage', commissionValue: value, calculatedCommission: commission }
   };
 };
 
 // Static method to get commission for a restaurant
 restaurantCommissionSchema.statics.getCommissionForRestaurant = async function(restaurantId) {
-  const commission = await this.findOne({ 
+  const commission = await this.findOne({
     restaurant: restaurantId,
-    status: true 
+    status: true
   }).populate('restaurant', 'name restaurantId isActive');
-  
+
   return commission;
 };
 
-// Static method to calculate commission for a restaurant and order amount
+// Orders store restaurantId as a string: Mongo _id or public "REST..." id
+const byRestaurant = (restaurantId) =>
+  /^[a-f0-9]{24}$/i.test(String(restaurantId)) ? { restaurant: restaurantId } : { restaurantId: String(restaurantId) };
+
+restaurantCommissionSchema.statics.getMarkupPercent = async function(restaurantId) {
+  const doc = await this.findOne(byRestaurant(restaurantId)).select('defaultCommission status').lean();
+  return markupPercentOf(doc);
+};
+
+// Map<restaurantIdString, pct> for many restaurants in one query
+restaurantCommissionSchema.statics.getMarkupPercentMap = async function(restaurantIds) {
+  const docs = await this.find({ restaurant: { $in: restaurantIds } }).select('restaurant defaultCommission status').lean();
+  const byId = new Map(docs.map((d) => [String(d.restaurant), d]));
+  return new Map(restaurantIds.map((id) => [String(id), markupPercentOf(byId.get(String(id)))]));
+};
+
+// Static method to calculate commission for a restaurant and (customer-facing) order amount
 restaurantCommissionSchema.statics.calculateCommissionForOrder = async function(restaurantId, orderAmount) {
-  const commission = await this.findOne({ 
-    restaurant: restaurantId,
-    status: true 
-  });
-  
-  if (!commission) {
-    // Return default commission if no commission setup
-    return {
-      commission: (orderAmount * 30) / 100, // Default 30%
-      type: 'percentage',
-      value: 30,
-      orderAmount: orderAmount,
-      rule: null,
-      defaultUsed: true,
-      message: 'No commission setup found, using default 30%'
-    };
-  }
-  
-  return commission.calculateCommission(orderAmount);
+  const commission = await this.findOne(byRestaurant(restaurantId));
+  if (commission) return commission.calculateCommission(orderAmount);
+  return {
+    commission: markupShare(orderAmount, DEFAULT_MARKUP_PERCENT),
+    type: 'percentage',
+    value: DEFAULT_MARKUP_PERCENT,
+    orderAmount,
+    rule: null,
+    defaultUsed: true,
+    message: `No commission setup found, using default ${DEFAULT_MARKUP_PERCENT}%`
+  };
 };
 
 const RestaurantCommission = mongoose.model('RestaurantCommission', restaurantCommissionSchema);

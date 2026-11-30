@@ -1,6 +1,6 @@
 import { Link, useLocation } from "react-router-dom"
 import { useEffect, useState } from "react"
-import { UtensilsCrossed, Tag, User, Truck } from "lucide-react"
+import { Tag, User, Truck } from "lucide-react"
 import { useSharedLocation } from "@/lib/context/LocationContext"
 
 export default function BottomNavigation() {
@@ -35,10 +35,9 @@ export default function BottomNavigation() {
   }, [])
 
   // Check active routes - support both /user/* and /* paths
-  const isDining = location.pathname === "/dining" || location.pathname === "/user/dining"
   const isUnder250 = location.pathname === "/under-250" || location.pathname === "/user/under-250"
   const isProfile = location.pathname.startsWith("/profile") || location.pathname.startsWith("/user/profile")
-  const isDelivery = !isDining && !isUnder250 && !isProfile && (
+  const isDelivery = !isUnder250 && !isProfile && (
     location.pathname === "/" || 
     location.pathname === "/user" || 
     location.pathname.startsWith("/restaurants/") ||
@@ -76,7 +75,7 @@ export default function BottomNavigation() {
           )}
         </Link>
 
-        {/* Under 250 and Dining tabs - hidden when out of zone */}
+        {/* Under 250 tab - hidden when out of zone */}
         {!isOutOfService && (
           <>
             {/* Divider */}
@@ -95,26 +94,6 @@ export default function BottomNavigation() {
                 Under 250
               </span>
               {isUnder250 && (
-                <div className="absolute top-0 left-0 right-0 h-0.5 bg-green-700 dark:bg-green-500 rounded-b-full" />
-              )}
-            </Link>
-
-            {/* Divider */}
-            <div className="h-8 w-px bg-gray-300 dark:bg-gray-700" />
-
-            {/* Dining Tab */}
-            <Link
-              to="/dining"
-              className={`flex flex-col items-center gap-1.5 px-4 sm:px-5 py-2 transition-all duration-200 relative ${isDining
-                  ? "text-green-700 dark:text-green-500"
-                  : "text-gray-600 dark:text-gray-400"
-                }`}
-            >
-              <UtensilsCrossed className={`h-5 w-5 ${isDining ? "text-green-700 dark:text-green-500 fill-green-700 dark:fill-green-500" : "text-gray-600 dark:text-gray-400"}`} strokeWidth={2} />
-              <span className={`text-xs sm:text-sm font-medium ${isDining ? "text-green-700 dark:text-green-500 font-semibold" : "text-gray-600 dark:text-gray-400"}`}>
-                Dining
-              </span>
-              {isDining && (
                 <div className="absolute top-0 left-0 right-0 h-0.5 bg-green-700 dark:bg-green-500 rounded-b-full" />
               )}
             </Link>

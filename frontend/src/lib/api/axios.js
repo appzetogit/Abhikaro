@@ -190,18 +190,14 @@ apiClient.interceptors.request.use(
         !requestUrl.includes("/restaurant/offers") &&
         !requestUrl.includes("/restaurant/inventory") &&
         !requestUrl.includes("/restaurant/categories") &&
-        !requestUrl.includes("/dining/") &&
         !requestUrl.includes("/restaurant/onboarding") &&
         !requestUrl.includes("/restaurant/delivery-status") &&
         !requestUrl.includes("/restaurant/finance") &&
         !requestUrl.includes("/restaurant/wallet") &&
         !requestUrl.includes("/restaurant/analytics") &&
         !requestUrl.includes("/restaurant/complaints") &&
-        // Commission and dining management are protected restaurant routes (need auth)
+        // Commission is a protected restaurant route (need auth)
         !requestUrl.includes("/restaurant/commission") &&
-        !requestUrl.includes("/restaurant/dining-config") &&
-        !requestUrl.includes("/restaurant/dining-offers") &&
-        !requestUrl.includes("/restaurant/dining-menu") &&
         (requestUrl.match(/\/restaurant\/[^/]+$/) ||
           requestUrl.match(/\/restaurant\/[^/]+\/menu/) ||
           requestUrl.match(/\/restaurant\/[^/]+\/addons/) ||
@@ -490,7 +486,6 @@ apiClient.interceptors.response.use(
       currentPath.startsWith("/profile") ||
       currentPath.startsWith("/wallet") ||
       currentPath.startsWith("/notifications") ||
-      currentPath.startsWith("/bookings") ||
       currentPath.startsWith("/complaints") ||
       currentPath.startsWith("/user/cart") ||
       currentPath.startsWith("/user/thankyou") ||
@@ -499,7 +494,6 @@ apiClient.interceptors.response.use(
       currentPath.startsWith("/user/profile") ||
       currentPath.startsWith("/user/wallet") ||
       currentPath.startsWith("/user/notifications") ||
-      currentPath.startsWith("/user/bookings") ||
       currentPath.startsWith("/user/complaints");
 
     // If error is 401 and we haven't tried to refresh yet
@@ -641,7 +635,6 @@ apiClient.interceptors.response.use(
           currentPath.startsWith("/profile") ||
           currentPath.startsWith("/wallet") ||
           currentPath.startsWith("/notifications") ||
-          currentPath.startsWith("/bookings") ||
           currentPath.startsWith("/complaints") ||
           currentPath.startsWith("/user/cart") ||
           currentPath.startsWith("/user/thankyou") ||
@@ -650,7 +643,6 @@ apiClient.interceptors.response.use(
           currentPath.startsWith("/user/profile") ||
           currentPath.startsWith("/user/wallet") ||
           currentPath.startsWith("/user/notifications") ||
-          currentPath.startsWith("/user/bookings") ||
           currentPath.startsWith("/user/complaints");
 
         // For landing page management, don't auto-logout on 401 - let component handle it

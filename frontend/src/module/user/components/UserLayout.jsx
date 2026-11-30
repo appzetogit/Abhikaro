@@ -399,12 +399,10 @@ export default function UserLayout() {
   // Note: Authentication checks and redirects are handled by ProtectedRoute components
   // UserLayout should not interfere with authentication redirects
 
-  // Show bottom navigation only on home page, dining page, under-250 page, profile page, and restaurant pages
-  const showBottomNav = useMemo(() => 
+  // Show bottom navigation only on home page, under-250 page, profile page, and restaurant pages
+  const showBottomNav = useMemo(() =>
     location.pathname === "/" ||
     location.pathname === "/user" ||
-    location.pathname === "/dining" ||
-    location.pathname === "/user/dining" ||
     location.pathname === "/under-250" ||
     location.pathname === "/user/under-250" ||
     location.pathname === "/profile" ||

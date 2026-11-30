@@ -534,6 +534,8 @@ export const getSettlementSummary = async (req, res) => {
           ],
           "payment.method": { $in: ["pay_at_hotel", "cash"] },
           status: { $ne: "cancelled" },
+          // Rider already took this cash from the hotel => nothing left for the hotel to settle.
+          hotelCashSettled: { $ne: true },
         },
       },
       {
@@ -542,6 +544,7 @@ export const getSettlementSummary = async (req, res) => {
           cashCollected: "$cashCollected",
           hotelCashSettled: "$hotelCashSettled",
           status: "$status",
+          restaurantShare: "$restaurantShare",
           adminComm: {
             $ifNull: [
               "$commissionBreakdown.admin",
@@ -577,6 +580,18 @@ export const getSettlementSummary = async (req, res) => {
         },
       },
       {
+        $addFields: {
+          // Stored restaurant share (set at order creation); legacy orders: total - admin - hotel.
+          restComm: {
+            $cond: [
+              { $gt: [{ $ifNull: ["$restaurantShare", 0] }, 0] },
+              "$restaurantShare",
+              { $subtract: ["$total", { $add: ["$adminComm", "$hotelComm"] }] },
+            ],
+          },
+        },
+      },
+      {
         $group: {
           _id: null,
           totalCashCollected: {
@@ -593,14 +608,13 @@ export const getSettlementSummary = async (req, res) => {
               ],
             },
           },
+          // Markup model: restaurant gets its stored share; admin gets everything else except the
+          // hotel's commission (markup share + platform fee + delivery fee + GST).
+          restaurantAmountDue: { $sum: "$restComm" },
           adminCommissionDue: {
-            $sum: "$adminComm",
+            $sum: { $subtract: ["$total", { $add: ["$restComm", "$hotelComm"] }] },
           },
-          restaurantAmountDue: {
-            $sum: {
-              $subtract: ["$total", { $add: ["$adminComm", "$hotelComm"] }],
-            },
-          },
+          cashHeld: { $sum: "$total" },
         },
       },
     ]);
@@ -609,6 +623,7 @@ export const getSettlementSummary = async (req, res) => {
       totalCashCollected: 0,
       adminCommissionDue: 0,
       restaurantAmountDue: 0,
+      cashHeld: 0,
     };
 
     // Allow admin-side manual override from wallet
@@ -635,9 +650,10 @@ export const getSettlementSummary = async (req, res) => {
       totalCashCollected: Math.round(finalCashCollected * 100) / 100,
       adminCommissionDue: Math.round(result.adminCommissionDue * 100) / 100,
       restaurantAmountDue: Math.round(result.restaurantAmountDue * 100) / 100,
-      settlementAmount: Math.round(result.restaurantAmountDue * 100) / 100,
+      // The hotel hands ALL cash it holds to the rider; its commission comes via the hotel wallet.
+      settlementAmount: Math.round(result.cashHeld * 100) / 100,
       settlementPaid: 0,
-      remainingSettlement: Math.round(result.restaurantAmountDue * 100) / 100,
+      remainingSettlement: Math.round(result.cashHeld * 100) / 100,
     };
 
     return res.status(200).json({

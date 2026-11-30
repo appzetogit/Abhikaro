@@ -77,6 +77,8 @@ export const getPublicEnvVariables = asyncHandler(async (req, res) => {
       FIREBASE_APP_ID: await getEnvVar("FIREBASE_APP_ID"),
       MEASUREMENT_ID: await getEnvVar("MEASUREMENT_ID"),
       FIREBASE_VAPID_KEY: await getEnvVar("FIREBASE_VAPID_KEY"),
+      // Website origin: mobile apps load the Maps page with it so a referrer-restricted key works.
+      FRONTEND_URL: process.env.FRONTEND_URL || process.env.CORS_ORIGIN || "",
     };
 
     return successResponse(
@@ -110,6 +112,7 @@ export const getPublicEnvVariables = asyncHandler(async (req, res) => {
         publicEnvData[key] = process.env[key] || "";
       }
     }
+    publicEnvData.FRONTEND_URL = process.env.FRONTEND_URL || process.env.CORS_ORIGIN || "";
     return successResponse(
       res,
       200,

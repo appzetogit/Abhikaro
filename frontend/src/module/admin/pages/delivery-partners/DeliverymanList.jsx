@@ -5,6 +5,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import { exportDeliverymenToExcel, exportDeliverymenToPDF } from "../../components/deliveryman/deliverymanExportUtils"
 import { toast } from "sonner"
+import io from "socket.io-client"
+import { BACKEND_ORIGIN } from "@/lib/api/config"
 
 export default function DeliverymanList() {
   const [searchQuery, setSearchQuery] = useState("")
@@ -101,6 +103,17 @@ export default function DeliverymanList() {
   useEffect(() => {
     fetchDeliverymen()
     fetchZones()
+  }, [])
+
+  // Realtime online/offline updates from delivery app toggle
+  useEffect(() => {
+    const socket = io(BACKEND_ORIGIN, { path: "/socket.io/", transports: ["websocket", "polling"] })
+    socket.on("admin_delivery_status_updated", ({ deliveryId, isOnline }) => {
+      setDeliverymen(prev => prev.map(dm =>
+        dm._id === deliveryId ? { ...dm, status: isOnline ? "Online" : "Offline" } : dm
+      ))
+    })
+    return () => socket.disconnect()
   }, [])
 
   // Debounced search effect

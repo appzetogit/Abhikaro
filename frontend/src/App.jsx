@@ -3,7 +3,6 @@ import ProtectedRoute from "@/components/ProtectedRoute"
 import AuthRedirect from "@/components/AuthRedirect"
 import NetworkStatusBanner from "@/components/NetworkStatusBanner"
 import { NetworkStatusProvider } from "@/lib/context/NetworkStatusContext.jsx"
-import { RestaurantSocketProvider } from "@/module/restaurant/context/RestaurantSocketContext"
 
 import { Suspense, lazy, useEffect, useState, useRef } from "react"
 import Loader from "@/components/Loader"
@@ -11,20 +10,11 @@ import MetaPixel from "@/components/MetaPixel"
 import { restoreModuleSession, isModuleAuthenticated, getModuleToken } from "@/lib/utils/auth.js"
 import { registerFcmToken, registerNativeFcmToken } from "@/lib/fcmService.js"
 
-function RestaurantSocketLayout() {
-  return (
-    <RestaurantSocketProvider>
-      <Outlet />
-    </RestaurantSocketProvider>
-  )
-}
-
 // Lazy Loading Components
 const UserRouter = lazy(() => import("@/module/user/components/UserRouter"))
 const HotelMenuLanding = lazy(() => import("@/module/user/pages/HotelMenuLanding"))
 
-// Restaurant & Hotel Routers
-const RestaurantRouter = lazy(() => import("@/module/restaurant/components/RestaurantRouter"))
+// Hotel Router
 const HotelRouter = lazy(() => import("@/module/hotel/components/HotelRouter"))
 
 // Admin Module
@@ -33,18 +23,6 @@ const AdminLogin = lazy(() => import("@/module/admin/pages/auth/AdminLogin"))
 const AdminSignup = lazy(() => import("@/module/admin/pages/auth/AdminSignup"))
 const AdminForgotPassword = lazy(() => import("@/module/admin/pages/auth/AdminForgotPassword"))
 
-// Delivery Module
-const DeliveryRouter = lazy(() => import("@/module/delivery/components/DeliveryRouter"))
-const DeliverySignIn = lazy(() => import("@/module/delivery/pages/auth/SignIn"))
-const DeliverySignup = lazy(() => import("@/module/delivery/pages/auth/Signup"))
-const DeliveryOTP = lazy(() => import("@/module/delivery/pages/auth/OTP"))
-const DeliverySignupStep1 = lazy(() => import("@/module/delivery/pages/auth/SignupStep1"))
-const DeliverySignupStep2 = lazy(() => import("@/module/delivery/pages/auth/SignupStep2"))
-const DeliveryWelcome = lazy(() => import("@/module/delivery/pages/auth/Welcome"))
-const DeliveryTermsPublic = lazy(() => import("@/module/delivery/pages/TermsAndConditions"))
-const DeliveryPrivacyPublic = lazy(() => import("@/module/delivery/pages/PrivacyPolicy"))
-const SupportTickets = lazy(() => import("@/module/delivery/pages/SupportTickets"))
-const DeliverySupport = lazy(() => import("@/module/delivery/pages/Support"))
 
 function UserPathRedirect() {
   const location = useLocation()
@@ -78,7 +56,6 @@ function UserReloadHandler({ children, sessionRestored }) {
       const currentPath = pathnameRef.current;
       const isUserPath =
         currentPath === "/" ||
-        currentPath.startsWith("/dining") ||
         currentPath.startsWith("/cart") ||
         currentPath.startsWith("/thankyou") ||
         currentPath.startsWith("/thank-you") ||
@@ -117,7 +94,6 @@ function UserReloadHandler({ children, sessionRestored }) {
         routeWithoutQuery.startsWith("/orders") ||
         routeWithoutQuery.startsWith("/wallet") ||
         routeWithoutQuery.startsWith("/notifications") ||
-        routeWithoutQuery.startsWith("/bookings") ||
         routeWithoutQuery.startsWith("/complaints");
       const isAuthenticatedUser = isModuleAuthenticated("user");
 
@@ -192,8 +168,6 @@ export default function App() {
     let moduleToRestore = 'user';
     if (path.startsWith('/admin')) {
       moduleToRestore = 'admin';
-    } else if (path.startsWith('/restaurant') && !path.startsWith('/restaurants')) {
-      moduleToRestore = 'restaurant';
     } else if (path.startsWith('/delivery')) {
       moduleToRestore = 'delivery';
     } else if (path.startsWith('/hotel')) {
@@ -260,78 +234,14 @@ export default function App() {
               />
 
               {/* Removed /routes route - Home should be accessed through UserRouter */}
-              {/* Restaurant Routes */}
-              <Route path="/restaurant/*" element={<RestaurantRouter />} />
-              {/* Delivery Public Routes */}
-              <Route path="/delivery/sign-in" element={<DeliverySignIn />} />
-              <Route path="/delivery/signup" element={<DeliverySignup />} />
-              <Route path="/delivery/otp" element={<DeliveryOTP />} />
-              <Route path="/delivery/welcome" element={<AuthRedirect module="delivery"><DeliveryWelcome /></AuthRedirect>} />
-              <Route
-                path="/delivery/legal/terms"
-                element={
-                  <Suspense fallback={<Loader />}>
-                    <DeliveryTermsPublic />
-                  </Suspense>
-                }
-              />
-              <Route
-                path="/delivery/legal/privacy"
-                element={
-                  <Suspense fallback={<Loader />}>
-                    <DeliveryPrivacyPublic />
-                  </Suspense>
-                }
-              />
-              <Route
-                path="/delivery/support"
-                element={
-                  <Suspense fallback={<Loader />}>
-                    <DeliverySupport />
-                  </Suspense>
-                }
-              />
-
-              <Route
-                path="/delivery/help/tickets"
-                element={
-                  <Suspense fallback={<Loader />}>
-                    <SupportTickets />
-                  </Suspense>
-                }
-              />
+              {/* Restaurant panel moved to the abhikarorestaurant mobile app */}
+              <Route path="/restaurant/*" element={<Navigate to="/" replace />} />
+              {/* Delivery panel moved to the abhikarodelivery mobile app */}
+              <Route path="/delivery/*" element={<Navigate to="/" replace />} />
 
               {/* Hotel Routes */}
               <Route path="/hotel/*" element={<HotelRouter />} />
 
-
-              {/* Delivery Signup Routes (Protected - require authentication) */}
-              <Route
-                path="/delivery/signup/details"
-                element={
-                  <ProtectedRoute requiredRole="delivery" loginPath="/delivery/sign-in">
-                    <DeliverySignupStep1 />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/delivery/signup/documents"
-                element={
-                  <ProtectedRoute requiredRole="delivery" loginPath="/delivery/sign-in">
-                    <DeliverySignupStep2 />
-                  </ProtectedRoute>
-                }
-              />
-
-              {/* Delivery Protected Routes */}
-              <Route
-                path="/delivery/*"
-                element={
-                  <ProtectedRoute requiredRole="delivery" loginPath="/delivery/sign-in">
-                    <DeliveryRouter />
-                  </ProtectedRoute>
-                }
-              />
 
               {/* Admin Public Routes */}
               <Route path="/admin/login" element={<AuthRedirect module="admin"><AdminLogin /></AuthRedirect>} />

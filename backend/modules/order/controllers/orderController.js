@@ -25,6 +25,7 @@ import OrderSettlement from "../models/OrderSettlement.js";
 import { distributeCommissions } from "../services/commissionDistributionService.js";
 import { getCache, setCache, generateCacheKey, CACHE_TTL, invalidateCachePattern } from "../../../shared/utils/cache.js";
 import { validateOrderDeliveryAndZone } from "../../../shared/utils/orderZoneValidator.js";
+import { attachRestaurants } from "../../restaurant/services/attachRestaurants.js";
 
 const logger = winston.createLogger({
   level: "info",
@@ -412,9 +413,11 @@ export const createOrder = async (req, res) => {
     const CommissionSettings = (
       await import("../../admin/models/CommissionSettings.js")
     ).default;
-    const RestaurantCommission = (
-      await import("../../admin/models/RestaurantCommission.js")
-    ).default;
+    const {
+      default: RestaurantCommission,
+      markupShare,
+      DEFAULT_MARKUP_PERCENT,
+    } = await import("../../admin/models/RestaurantCommission.js");
 
     let commissionSettings = await CommissionSettings.findOne().sort({
       createdAt: -1,
@@ -432,12 +435,6 @@ export const createOrder = async (req, res) => {
     let commissionPercentages = { hotel: 0, user: 0, admin: 0, restaurant: 0 };
 
     try {
-      // 1. Fetch specific restaurant commission if exists
-      const restaurantCommission = await RestaurantCommission.findOne({
-        restaurant: assignedRestaurantId,
-        status: true,
-      });
-
       // 2. Fetch hotel-specific rules if it's a QR order
       let hotelDoc = null;
       let hotelPct = 0;
@@ -469,110 +466,34 @@ export const createOrder = async (req, res) => {
       }
 
       const commissionableAmount = pricing.subtotal;
+      const r2 = (n) => Math.round(n * 100) / 100;
 
-      if (restaurantCommission) {
-        logger.info("🎯 Found specific restaurant commission:", {
-          restaurantId: assignedRestaurantId,
-          type: restaurantCommission.defaultCommission.type,
-          value: restaurantCommission.defaultCommission.value,
-        });
+      // Markup model: restaurant keeps its own price, admin gets the markup on top.
+      // QR orders: hotel share comes out of the admin markup.
+      const calc = await RestaurantCommission.calculateCommissionForOrder(restaurant._id, commissionableAmount);
+      const totalCommissionAmount = calc.commission;
+      const restaurantAmount = r2(commissionableAmount - totalCommissionAmount);
+      const hotelAmount = hotelReference ? r2(commissionableAmount * (hotelPct / 100)) : 0;
+      const pctOf = (amt) => (commissionableAmount > 0 ? r2((amt / commissionableAmount) * 100) : 0);
 
-        const calculation = restaurantCommission.calculateCommission(commissionableAmount);
-        const totalCommissionAmount = calculation.commission;
-        const totalCommissionPct = restaurantCommission.defaultCommission.type === 'percentage'
-          ? restaurantCommission.defaultCommission.value
-          : (totalCommissionAmount / commissionableAmount) * 100;
-
-        if (hotelReference) {
-          // QR order with specific restaurant commission
-          const hotelAmount = Math.round(commissionableAmount * (hotelPct / 100) * 100) / 100;
-          // Admin gets the remaining part of the total restaurant commission
-          const adminAmount = Math.round(Math.max(0, totalCommissionAmount - hotelAmount) * 100) / 100;
-          const restaurantAmount = Math.round((commissionableAmount - totalCommissionAmount) * 100) / 100;
-
-          commissionBreakdown = {
-            hotel: hotelAmount,
-            admin: adminAmount,
-            restaurant: restaurantAmount,
-            user: 0,
-          };
-
-          commissionPercentages = {
-            hotel: hotelPct,
-            admin: parseFloat(Math.max(0, totalCommissionPct - hotelPct).toFixed(2)),
-            restaurant: parseFloat((100 - totalCommissionPct).toFixed(2)),
-            user: 0,
-          };
-        } else {
-          // Direct order with specific restaurant commission
-          commissionBreakdown = {
-            hotel: 0,
-            admin: totalCommissionAmount,
-            restaurant: Math.round((commissionableAmount - totalCommissionAmount) * 100) / 100,
-            user: 0,
-          };
-
-          commissionPercentages = {
-            hotel: 0,
-            admin: parseFloat(totalCommissionPct.toFixed(2)),
-            restaurant: parseFloat((100 - totalCommissionPct).toFixed(2)),
-            user: 0,
-          };
-        }
-      } else {
-        // No specific restaurant commission config found
-        if (hotelReference) {
-          // Fallback QR Order Logic using global defaults (or hotel specific commission settings)
-          const hotelAmount = Math.round(commissionableAmount * (hotelPct / 100) * 100) / 100;
-          const adminAmount = Math.round(commissionableAmount * (adminPct / 100) * 100) / 100;
-          const restaurantAmount = Math.round((commissionableAmount - hotelAmount - adminAmount) * 100) / 100;
-
-          commissionBreakdown = {
-            hotel: hotelAmount,
-            admin: adminAmount,
-            restaurant: restaurantAmount,
-            user: 0,
-          };
-
-          commissionPercentages = {
-            hotel: hotelPct,
-            admin: adminPct,
-            restaurant: Math.round((100 - hotelPct - adminPct) * 100) / 100,
-            user: 0,
-          };
-        } else {
-          // Fallback Direct Order Logic using global defaults
-          const { admin, restaurant } = commissionSettings.directCommission;
-          const adminPctValue = admin || 30;
-          const restaurantPctValue = restaurant || 70;
-
-          commissionBreakdown = {
-            hotel: 0,
-            admin: Math.round(((commissionableAmount * adminPctValue) / 100) * 100) / 100,
-            restaurant: Math.round(((commissionableAmount * restaurantPctValue) / 100) * 100) / 100,
-            user: 0,
-          };
-
-          commissionPercentages = {
-            hotel: 0,
-            admin: adminPctValue,
-            restaurant: restaurantPctValue,
-            user: 0,
-          };
-        }
-      }
-    } catch (commError) {
-      logger.error("❌ Error calculating commission split:", commError);
-      // Fallback to global defaults as absolute safety
-      const commissionableAmount = pricing.subtotal;
-      const adminPct = 30;
       commissionBreakdown = {
-        hotel: 0,
-        admin: Math.round(((commissionableAmount * adminPct) / 100) * 100) / 100,
-        restaurant: Math.round(((commissionableAmount * (100 - adminPct)) / 100) * 100) / 100,
+        hotel: hotelAmount,
+        admin: r2(Math.max(0, totalCommissionAmount - hotelAmount)),
+        restaurant: restaurantAmount,
         user: 0,
       };
-      commissionPercentages = { hotel: 0, user: 0, admin: adminPct, restaurant: 100 - adminPct };
+      commissionPercentages = {
+        hotel: hotelReference ? hotelPct : 0,
+        admin: pctOf(commissionBreakdown.admin),
+        restaurant: pctOf(restaurantAmount),
+        user: 0,
+      };
+    } catch (commError) {
+      logger.error("❌ Error calculating commission split:", commError);
+      // Absolute safety: default markup split (settlement recalculates from RestaurantCommission later)
+      const adminAmount = markupShare(pricing.subtotal, DEFAULT_MARKUP_PERCENT);
+      commissionBreakdown = { hotel: 0, user: 0, admin: adminAmount, restaurant: Math.round((pricing.subtotal - adminAmount) * 100) / 100 };
+      commissionPercentages = { hotel: 0, user: 0, admin: 0, restaurant: 0 };
     }
     // --- Dynamic Commission Calculation End ---
 
@@ -1699,6 +1620,7 @@ export const getUserOrders = async (req, res) => {
       )
       .populate("userId", "name phone email")
       .lean();
+    await attachRestaurants(orders);
 
     // Attach refund details (from settlement) so user UI can show "Refunded ₹X • 24 hours..."
     const orderIds = orders.map((o) => o?._id).filter(Boolean);

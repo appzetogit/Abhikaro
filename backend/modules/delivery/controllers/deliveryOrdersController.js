@@ -8,6 +8,7 @@ import Order from "../../order/models/Order.js";
 import Payment from "../../payment/models/Payment.js";
 import { resolveDeliveryOrderPaymentMethod } from "../services/deliveryPaymentMethodService.js";
 import Restaurant from "../../restaurant/models/Restaurant.js";
+import { attachRestaurants } from "../../restaurant/services/attachRestaurants.js";
 import DeliveryWallet from "../models/DeliveryWallet.js";
 import DeliveryBoyCommission from "../../admin/models/DeliveryBoyCommission.js";
 import RestaurantWallet from "../../restaurant/models/RestaurantWallet.js";
@@ -27,6 +28,7 @@ const logger = winston.createLogger({
     }),
   ],
 });
+
 
 // Mutex to prevent duplicate concurrent completeDelivery execution for the same order
 const activeCompletingOrderIds = new Set();
@@ -72,6 +74,7 @@ export const getOrders = asyncHandler(async (req, res) => {
       )
       .populate("userId", "name phone")
       .lean();
+    await attachRestaurants(orders);
 
     // Fix restaurant names: Prefer onboarding.step1.restaurantName if available
     orders.forEach(order => {
@@ -147,6 +150,7 @@ export const getAvailableOrders = asyncHandler(async (req, res) => {
       .populate("restaurantId", "name slug profileImage address location phone onboarding")
       .populate("userId", "name phone")
       .lean();
+    await attachRestaurants(orders);
 
     // Fix restaurant details: Ensure name and address are available at top level
     orders.forEach(order => {
@@ -250,6 +254,7 @@ export const getOrderDetails = asyncHandler(async (req, res) => {
     if (!order || order.isDeleted) {
       return errorResponse(res, 404, "Order not found");
     }
+    await attachRestaurants(order);
 
     // Check if order is assigned to this delivery partner OR if they were notified
     const orderDeliveryPartnerId = order.deliveryPartnerId?.toString();
@@ -1437,6 +1442,7 @@ export const acceptOrder = asyncHandler(async (req, res) => {
       updatedOrder,
     );
     const orderWithPayment = { ...updatedOrder, paymentMethod };
+    await attachRestaurants(orderWithPayment);
 
     return successResponse(res, 200, "Order accepted successfully", {
       order: orderWithPayment,
@@ -1995,7 +2001,8 @@ export const confirmOrderId = asyncHandler(async (req, res) => {
             const adminShare = Math.round(totalAmount * (adminPct / 100) * 100) / 100;
             restaurantShare = Math.round((totalAmount - hotelShare - adminShare) * 100) / 100;
           } else {
-            restaurantShare = Math.round(totalAmount * 0.7 * 100) / 100;
+            const { commission } = await RestaurantCommission.calculateCommissionForOrder(restaurantId, totalAmount);
+            restaurantShare = Math.round((totalAmount - commission) * 100) / 100;
           }
 
           if (restaurantShare > 0) {

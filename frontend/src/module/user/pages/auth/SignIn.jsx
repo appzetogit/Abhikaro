@@ -602,7 +602,7 @@ export default function SignIn() {
             {/* Heading */}
             <div className="text-center space-y-2 md:space-y-3">
               <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold text-black dark:text-white leading-tight">
-               Food Delivery and Dining App
+               Food Delivery App
               </h2>
               <p className="text-sm sm:text-base md:text-lg text-gray-600 dark:text-gray-400">
                 Log in or sign up

@@ -13,7 +13,6 @@ export default function UserPreventRedirect({ children }) {
       initialPathRef.current = location.pathname
     }
 
-    // Legacy fix: only guard against unwanted redirect from food screen (/) to /dining.
     // Generic last-route handling is done globally, so we avoid any extra navigation here.
     const nav = performance.getEntriesByType?.("navigation")?.[0]
     const isReload = nav?.type === "reload" || nav?.type === "navigate"
@@ -39,15 +38,6 @@ export default function UserPreventRedirect({ children }) {
       window.removeEventListener("beforeunload", handleBeforeUnload)
     }
   }, [location.pathname, navigate])
-
-  // Restore last path on mount if it was food screen and app redirected to /dining
-  useEffect(() => {
-    const lastPath = sessionStorage.getItem("user_lastPath")
-    if (lastPath && (lastPath === "/" || lastPath === "/user") && location.pathname === "/dining") {
-      navigate(lastPath, { replace: true })
-      sessionStorage.removeItem("user_lastPath")
-    }
-  }, []) // Only run on mount
 
   return children
 }

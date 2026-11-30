@@ -3,6 +3,7 @@ import Order from "../models/Order.js";
 import Menu from "../../restaurant/models/Menu.js";
 import AdminPromoCode from "../../admin/models/AdminPromoCode.js";
 import AdminCategoryManagement from "../../admin/models/AdminCategoryManagement.js";
+import RestaurantCommission, { markupMenu } from "../../admin/models/RestaurantCommission.js";
 import { calculateOrderPricing } from "./orderCalculationService.js";
 
 /**
@@ -76,7 +77,9 @@ export const verifyOrderPricing = async ({
   if (!clientPricing || !(Number(clientPricing.total) > 0)) return fail(400, "Order total is required");
   if (!restaurant?._id) return fail(404, "Restaurant not found");
 
-  const restaurantMenu = menu !== undefined ? menu : await Menu.findOne({ restaurant: restaurant._id }).lean();
+  const rawMenu = menu !== undefined ? menu : await Menu.findOne({ restaurant: restaurant._id }).lean();
+  // Customers pay the marked-up price; checking against raw prices would let restaurant prices through
+  const restaurantMenu = markupMenu(rawMenu, await RestaurantCommission.getMarkupPercent(restaurant._id));
   const priceError = findUnderpricedItem(items, restaurantMenu);
   if (priceError) {
     logger.warn?.(`🚫 Order rejected (item price check): ${priceError}`, { userId, restaurantId: restaurant._id });

@@ -2,7 +2,7 @@ import Order from "../../order/models/Order.js";
 import OrderSettlement from "../../order/models/OrderSettlement.js";
 import User from "../../auth/models/User.js";
 import Restaurant from "../models/Restaurant.js";
-import RestaurantCommission from "../../admin/models/RestaurantCommission.js";
+import RestaurantCommission, { markupPercentOf, markupShare } from "../../admin/models/RestaurantCommission.js";
 import WithdrawalRequest from "../models/WithdrawalRequest.js";
 import RestaurantWallet from "../models/RestaurantWallet.js";
 import TableBooking from "../../dining/models/TableBooking.js";
@@ -111,73 +111,16 @@ export const getRestaurantFinance = asyncHandler(async (req, res) => {
     try {
       restaurantCommission = await RestaurantCommission.findOne({
         restaurant: restaurantObjectId || restaurantPublicId,
-        status: true
       }).lean();
     } catch (commissionError) {
       console.warn('⚠️ Could not fetch commission setup:', commissionError.message);
     }
 
     // Helper function to calculate commission for an order
+    // Admin markup share of the customer-facing food price (restaurant keeps the rest)
     const calculateCommissionForOrder = (orderAmount) => {
-      if (!restaurantCommission || !restaurantCommission.status) {
-        // Default 30% if no commission setup
-        return {
-          commission: (orderAmount * 30) / 100,
-          type: 'percentage',
-          value: 30
-        };
-      }
-
-      // Find matching commission rule
-      const sortedRules = [...(restaurantCommission.commissionRules || [])]
-        .filter(rule => rule.isActive)
-        .sort((a, b) => {
-          if (b.priority !== a.priority) {
-            return b.priority - a.priority;
-          }
-          return a.minOrderAmount - b.minOrderAmount;
-        });
-
-      let matchingRule = null;
-      for (const rule of sortedRules) {
-        if (orderAmount >= rule.minOrderAmount) {
-          if (rule.maxOrderAmount === null || orderAmount <= rule.maxOrderAmount) {
-            matchingRule = rule;
-            break;
-          }
-        }
-      }
-
-      let commission = 0;
-      let commissionType = 'percentage';
-      let commissionValue = 30;
-
-      if (matchingRule) {
-        commissionType = matchingRule.type;
-        commissionValue = matchingRule.value;
-        if (matchingRule.type === 'percentage') {
-          commission = (orderAmount * matchingRule.value) / 100;
-        } else {
-          commission = matchingRule.value;
-        }
-      } else if (restaurantCommission.defaultCommission) {
-        commissionType = restaurantCommission.defaultCommission.type || 'percentage';
-        commissionValue = restaurantCommission.defaultCommission.value || 30;
-        if (commissionType === 'percentage') {
-          commission = (orderAmount * commissionValue) / 100;
-        } else {
-          commission = commissionValue;
-        }
-      } else {
-        // Default 30%
-        commission = (orderAmount * 30) / 100;
-      }
-
-      return {
-        commission: Math.round(commission * 100) / 100,
-        type: commissionType,
-        value: commissionValue
-      };
+      const value = markupPercentOf(restaurantCommission);
+      return { commission: markupShare(orderAmount, value), type: 'percentage', value };
     };
 
     // Get current cycle orders (delivered orders in current week)

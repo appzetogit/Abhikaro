@@ -5,7 +5,6 @@ import {
 } from "../../../shared/utils/response.js";
 import { asyncHandler } from "../../../shared/middleware/asyncHandler.js";
 import { uploadToCloudinary } from "../../../shared/utils/cloudinaryService.js";
-import { initializeCloudinary } from "../../../config/cloudinary.js";
 import { invalidateCachePattern } from "../../../shared/utils/cache.js";
 
 /**
@@ -294,7 +293,6 @@ export const updateBusinessSettings = asyncHandler(async (req, res) => {
     // Handle logo upload
     if (req.files && req.files.logo && req.files.logo.length > 0) {
       try {
-        await initializeCloudinary();
         const logoFile = req.files.logo[0];
 
         // Validate file type
@@ -316,17 +314,6 @@ export const updateBusinessSettings = asyncHandler(async (req, res) => {
         const maxSize = 5 * 1024 * 1024;
         if (logoFile.size > maxSize) {
           return errorResponse(res, 400, "Logo file size exceeds 5MB limit");
-        }
-
-        // Delete old logo from Cloudinary if exists
-        if (settings.logo.publicId) {
-          try {
-            const { cloudinary } =
-              await import("../../../config/cloudinary.js");
-            await cloudinary.uploader.destroy(settings.logo.publicId);
-          } catch (deleteError) {
-            console.warn("Failed to delete old logo:", deleteError);
-          }
         }
 
         // Upload new logo
@@ -352,7 +339,6 @@ export const updateBusinessSettings = asyncHandler(async (req, res) => {
     // Handle favicon upload
     if (req.files && req.files.favicon && req.files.favicon.length > 0) {
       try {
-        await initializeCloudinary();
         const faviconFile = req.files.favicon[0];
 
         // Validate file type
@@ -376,17 +362,6 @@ export const updateBusinessSettings = asyncHandler(async (req, res) => {
         const maxSize = 5 * 1024 * 1024;
         if (faviconFile.size > maxSize) {
           return errorResponse(res, 400, "Favicon file size exceeds 5MB limit");
-        }
-
-        // Delete old favicon from Cloudinary if exists
-        if (settings.favicon.publicId) {
-          try {
-            const { cloudinary } =
-              await import("../../../config/cloudinary.js");
-            await cloudinary.uploader.destroy(settings.favicon.publicId);
-          } catch (deleteError) {
-            console.warn("Failed to delete old favicon:", deleteError);
-          }
         }
 
         // Upload new favicon

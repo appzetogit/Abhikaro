@@ -181,7 +181,7 @@ export async function getTokensForUser(userId, role) {
  * @param {object} notification - { title, body }
  * @param {object} data - optional data payload
  */
-export async function sendNotification(tokens, notification, data = {}) {
+export async function sendNotification(tokens, notification, data = {}, { dataOnly = false } = {}) {
   if (!await initializeFcm()) return { success: false, error: 'FCM not initialized' };
 
   const tokenArrayRaw = Array.isArray(tokens) ? tokens : [tokens];
@@ -277,6 +277,17 @@ export async function sendNotification(tokens, notification, data = {}) {
       }
     },
   };
+
+  // Data-only: Android never auto-displays it, so the app's background handler runs even when
+  // the app is killed and can show its own full-screen, looping alert (restaurant app new orders).
+  if (dataOnly) {
+    delete message.notification;
+    delete message.webpush;
+    delete message.apns;
+    message.android = { priority: 'high' };
+    message.data.title = notificationObj.title;
+    message.data.body = notificationObj.body;
+  }
 
   try {
     console.log(`📤 [FCM] Sending notification: "${notification.title}" - "${notification.body}"`);
@@ -459,5 +470,24 @@ export async function sendToUser(userId, role, notification, data = {}) {
 
   const finalTokens = preferMobileOnly ? tokens.slice(0, 1) : tokens;
   console.log(`📤 [FCM] Sending notification to ${role} ${userId} with ${finalTokens.length} token(s)`);
+
+  // Restaurant / delivery apps (android): new orders go data-only to the mobile token so a killed
+  // app still wakes the screen and rings until opened. Web tokens keep the normal notification.
+  if (
+    (role === 'restaurant' && data?.channelId === 'restaurant_new_order') ||
+    (role === 'delivery' && data?.channelId === 'delivery_new_order')
+  ) {
+    const doc = await getModelByRole(role).findById(userId).select('fcmtokenMobile').lean();
+    const mobile = doc?.fcmtokenMobile ? String(doc.fcmtokenMobile) : null;
+    if (mobile && finalTokens.includes(mobile)) {
+      const web = finalTokens.filter((t) => t !== mobile);
+      const [m, w] = await Promise.all([
+        sendNotification([mobile], notification, data, { dataOnly: true }),
+        web.length ? sendNotification(web, notification, data) : null,
+      ]);
+      return m.success || !w ? m : w;
+    }
+  }
+
   return sendNotification(finalTokens, notification, data);
 }

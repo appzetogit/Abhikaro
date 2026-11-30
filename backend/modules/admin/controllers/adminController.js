@@ -23,7 +23,6 @@ import { normalizePhoneNumber } from "../../../shared/utils/phoneUtils.js";
 import winston from "winston";
 import mongoose from "mongoose";
 import { uploadToCloudinary } from "../../../shared/utils/cloudinaryService.js";
-import { initializeCloudinary } from "../../../config/cloudinary.js";
 import {
   ADMIN_PERMISSIONS,
   sanitizeAdminPermissions,
@@ -3933,8 +3932,6 @@ export const createRestaurant = asyncHandler(async (req, res) => {
       }
     }
 
-    // Initialize Cloudinary
-    await initializeCloudinary();
 
     // Upload images if provided as base64 or files
     let profileImageData = null;

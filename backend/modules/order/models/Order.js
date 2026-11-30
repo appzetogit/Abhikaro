@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import RestaurantCommission, { removeMarkup } from "../../admin/models/RestaurantCommission.js";
 
 const orderItemSchema = new mongoose.Schema(
   {
@@ -13,6 +14,11 @@ const orderItemSchema = new mongoose.Schema(
     price: {
       type: Number,
       required: true,
+    },
+    // Restaurant's own price (price minus admin markup), stamped once at order creation
+    restaurantPrice: {
+      type: Number,
+      default: null,
     },
     quantity: {
       type: Number,
@@ -598,6 +604,16 @@ orderSchema.pre("save", async function (next) {
     this.orderId = `ORD-${timestamp}-${random}`;
   }
   next();
+});
+
+// Stamp restaurant price on new orders (both checkout and Razorpay paths save here).
+// Markup % is read at creation so later commission changes don't rewrite old orders.
+orderSchema.pre("save", async function () {
+  if (!this.isNew || !this.restaurantId || !this.items?.length) return;
+  const pct = await RestaurantCommission.getMarkupPercent(this.restaurantId);
+  for (const item of this.items) {
+    if (item.restaurantPrice == null) item.restaurantPrice = removeMarkup(item.price, pct);
+  }
 });
 
 // Update tracking when status changes

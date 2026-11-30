@@ -3,8 +3,7 @@ import DiningOfferBanner from '../models/DiningOfferBanner.js';
 import DiningStory from '../models/DiningStory.js';
 import Restaurant from '../../restaurant/models/Restaurant.js';
 import { successResponse, errorResponse } from '../../../shared/utils/response.js';
-import { uploadToCloudinary } from '../../../shared/utils/cloudinaryService.js';
-import { cloudinary } from '../../../config/cloudinary.js';
+import { uploadToCloudinary, deleteFromCloudinary } from '../../../shared/utils/cloudinaryService.js';
 
 // ==================== DINING CATEGORIES ====================
 
@@ -91,7 +90,7 @@ export const updateDiningCategory = async (req, res) => {
         // Update image if provided
         if (req.file) {
             try {
-                await cloudinary.uploader.destroy(category.cloudinaryPublicId);
+                await deleteFromCloudinary(category.cloudinaryPublicId);
             } catch (err) {
                 console.error('Error deleting old image from Cloudinary:', err);
             }
@@ -122,7 +121,7 @@ export const deleteDiningCategory = async (req, res) => {
         if (!category) return errorResponse(res, 404, 'Category not found');
 
         try {
-            await cloudinary.uploader.destroy(category.cloudinaryPublicId);
+            await deleteFromCloudinary(category.cloudinaryPublicId);
         } catch (err) {
             console.error('Error deleting from Cloudinary:', err);
         }
@@ -210,7 +209,7 @@ export const deleteDiningOfferBanner = async (req, res) => {
         if (!banner) return errorResponse(res, 404, 'Banner not found');
 
         try {
-            await cloudinary.uploader.destroy(banner.cloudinaryPublicId);
+            await deleteFromCloudinary(banner.cloudinaryPublicId);
         } catch (err) {
             console.error('Error deleting from Cloudinary:', err);
         }
@@ -237,7 +236,7 @@ export const updateDiningOfferBanner = async (req, res) => {
 
         if (req.file) {
             try {
-                await cloudinary.uploader.destroy(banner.cloudinaryPublicId);
+                await deleteFromCloudinary(banner.cloudinaryPublicId);
             } catch (err) {
                 console.error('Error deleting old image from Cloudinary:', err);
             }
@@ -340,7 +339,7 @@ export const deleteDiningStory = async (req, res) => {
         if (!story) return errorResponse(res, 404, 'Story not found');
 
         try {
-            await cloudinary.uploader.destroy(story.cloudinaryPublicId);
+            await deleteFromCloudinary(story.cloudinaryPublicId);
         } catch (err) {
             console.error('Error deleting from Cloudinary:', err);
         }
@@ -365,7 +364,7 @@ export const updateDiningStory = async (req, res) => {
 
         if (req.file) {
             try {
-                await cloudinary.uploader.destroy(story.cloudinaryPublicId);
+                await deleteFromCloudinary(story.cloudinaryPublicId);
             } catch (err) {
                 console.error('Error deleting old image from Cloudinary:', err);
             }

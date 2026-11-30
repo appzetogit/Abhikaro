@@ -25,7 +25,6 @@ const RestaurantsList = lazy(() => import("../pages/restaurant/RestaurantsList")
 const AddRestaurant = lazy(() => import("../pages/restaurant/AddRestaurant"));
 const RestaurantEdit = lazy(() => import("../pages/restaurant/RestaurantEdit"));
 const JoiningRequest = lazy(() => import("../pages/restaurant/JoiningRequest"));
-const RestaurantCommission = lazy(() => import("../pages/restaurant/RestaurantCommission"));
 const RestaurantComplaints = lazy(() => import("../pages/restaurant/RestaurantComplaints"));
 const RestaurantFinance = lazy(() => import("../pages/restaurant/RestaurantFinance"));
 const RestaurantHistory = lazy(() => import("../pages/restaurant/RestaurantHistory"));
@@ -45,7 +44,6 @@ const FoodsList = lazy(() => import("../pages/foods/FoodsList"));
 const AddonsList = lazy(() => import("../pages/addons/AddonsList"));
 // Promotions Management
 const Coupons = lazy(() => import("../pages/Coupons"));
-const NewAdvertisement = lazy(() => import("../pages/advertisement/NewAdvertisement"));
 const PushNotification = lazy(() => import("../pages/PushNotification"));
 const AdvertiseBanner = lazy(() => import("../pages/AdvertiseBanner"));
 const AdminPromoCodes = lazy(() => import("../pages/promotions/AdminPromoCodes"));
@@ -102,10 +100,6 @@ const RefundPolicy = lazy(() => import("../pages/settings/RefundPolicy"));
 const ShippingPolicy = lazy(() => import("../pages/settings/ShippingPolicy"));
 const CancellationPolicy = lazy(() => import("../pages/settings/CancellationPolicy"));
 const LandingPageManagement = lazy(() => import("../pages/system/LandingPageManagement"));
-const DiningManagement = lazy(() => import("../pages/system/DiningManagement"));
-const DiningList = lazy(() => import("../pages/system/DiningList"));
-const DiningCoupons = lazy(() => import("../pages/dining/DiningCoupons"));
-const DiningEarnings = lazy(() => import("../pages/dining/DiningEarnings"));
 
 export default function AdminRouter() {
   return (
@@ -170,7 +164,7 @@ export default function AdminRouter() {
           <Route path="restaurants/add" element={<ProtectedRoute requiredPermission="page.restaurants_list"><AddRestaurant /></ProtectedRoute>} />
           <Route path="restaurants/:id/edit" element={<ProtectedRoute requiredPermission="page.restaurants_list"><RestaurantEdit /></ProtectedRoute>} />
           <Route path="restaurants/joining-request" element={<ProtectedRoute requiredPermission="page.restaurant_joining_request"><JoiningRequest /></ProtectedRoute>} />
-          <Route path="restaurants/commission" element={<ProtectedRoute requiredPermission="page.restaurant_commission"><RestaurantCommission /></ProtectedRoute>} />
+          <Route path="restaurants/commission" element={<Navigate to="/admin/restaurants" replace />} />
           <Route path="restaurants/complaints" element={<ProtectedRoute requiredPermission="page.restaurant_complaints"><RestaurantComplaints /></ProtectedRoute>} />
           <Route path="restaurants/finance" element={<ProtectedRoute requiredPermission="page.restaurant_finance"><RestaurantFinance /></ProtectedRoute>} />
           <Route path="restaurants/history" element={<ProtectedRoute requiredPermission="page.restaurant_history"><RestaurantHistory /></ProtectedRoute>} />
@@ -195,7 +189,6 @@ export default function AdminRouter() {
 
           {/* PROMOTIONS MANAGEMENT */}
           <Route path="coupons" element={<ProtectedRoute requiredPermission="page.coupons"><Coupons /></ProtectedRoute>} />
-          <Route path="advertisement/new" element={<ProtectedRoute requiredPermission="page.advertise_banner"><NewAdvertisement /></ProtectedRoute>} />
           <Route path="push-notification" element={<ProtectedRoute requiredPermission="page.push_notification"><PushNotification /></ProtectedRoute>} />
           <Route path="advertise-banner" element={<ProtectedRoute requiredPermission="page.advertise_banner"><AdvertiseBanner /></ProtectedRoute>} />
           <Route path="promo-codes" element={<ProtectedRoute requiredPermission="page.promo_codes"><AdminPromoCodes /></ProtectedRoute>} />
@@ -253,11 +246,6 @@ export default function AdminRouter() {
           {/* HERO BANNER MANAGEMENT */}
           <Route path="hero-banner-management" element={<ProtectedRoute requiredPermission="page.hero_banner_management"><LandingPageManagement /></ProtectedRoute>} />
 
-          {/* DINING MANAGEMENT */}
-          <Route path="dining-management" element={<ProtectedRoute requiredPermission="page.dining_banners"><DiningManagement /></ProtectedRoute>} />
-          <Route path="dining-list" element={<ProtectedRoute requiredPermission="page.dining_list"><DiningList /></ProtectedRoute>} />
-          <Route path="dining/coupons" element={<ProtectedRoute requiredPermission="page.dining_coupons"><DiningCoupons /></ProtectedRoute>} />
-          <Route path="dining/earnings" element={<ProtectedRoute requiredPermission="page.dining_earnings"><DiningEarnings /></ProtectedRoute>} />
         </Route>
 
         {/* Redirect /admin to /admin/ */}

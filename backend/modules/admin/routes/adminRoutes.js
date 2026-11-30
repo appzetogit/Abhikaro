@@ -1069,9 +1069,9 @@ router.get("/settlements/statistics", getSettlementStatistics);
 
 // Audit Log Routes
 router.get("/audit-logs", getAuditLogs);
-router.get("/audit-logs/:id", getAuditLogById);
 router.get("/audit-logs/entity/:entityType/:entityId", getEntityAuditLogs);
 router.get("/audit-logs/commission-changes", getCommissionChangeLogs);
+router.get("/audit-logs/:id", getAuditLogById); // after the literal paths, or it swallows them
 
 // Withdrawal Request Routes (Admin)
 router.get("/withdrawal/requests", getAllWithdrawalRequests);

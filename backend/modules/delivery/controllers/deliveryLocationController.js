@@ -147,6 +147,19 @@ export const updateLocation = asyncHandler(async (req, res) => {
     }
     const currentLocation = updatedDelivery.availability?.currentLocation;
 
+    // Notify admin panel (delivery boy list) of online/offline toggle
+    if (typeof isOnline === 'boolean') {
+      try {
+        const { getIO } = await import('../../../server.js');
+        getIO()?.emit('admin_delivery_status_updated', {
+          deliveryId: updatedDelivery._id.toString(),
+          isOnline: updatedDelivery.availability?.isOnline || false
+        });
+      } catch (err) {
+        logger.warn(`Failed to emit delivery status to admin: ${err.message}`);
+      }
+    }
+
     // Resolve heading and bearing if location was updated
     let calculatedBearing = null;
     let finalHeading = null;

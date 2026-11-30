@@ -2,7 +2,7 @@ import { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react"
 import { createPortal } from "react-dom"
 import { motion, AnimatePresence } from "framer-motion"
 import { useParams, useNavigate, useSearchParams, useLocation } from "react-router-dom"
-import { restaurantAPI, diningAPI, adminAPI } from "@/lib/api"
+import { restaurantAPI, adminAPI } from "@/lib/api"
 import { API_BASE_URL, BACKEND_ORIGIN } from "@/lib/api/config"
 import OptimizedImage from "@/components/OptimizedImage"
 import { toast } from "sonner"
@@ -194,20 +194,10 @@ export default function RestaurantDetails() {
           aligned.menuSections.length > 0
 
         if (!aligned || !rId) {
-          try {
-            const response = await diningAPI.getRestaurantBySlug(slug)
-            if (response.data && response.data.success && response.data.data) {
-              apiRestaurant = response.data.data
-            }
-          } catch (diningError) {
-            if (diningError.response?.status === 404) {
-              const directResponse = await restaurantAPI.getRestaurantById(slug)
-              if (directResponse.data && directResponse.data.success) {
-                apiRestaurant = directResponse.data.data
-              }
-            } else {
-              throw diningError
-            }
+          // Matches by slug, restaurantId or _id
+          const directResponse = await restaurantAPI.getRestaurantById(slug)
+          if (directResponse.data && directResponse.data.success) {
+            apiRestaurant = directResponse.data.data
           }
         }
 

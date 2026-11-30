@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react"
 import { useOfflineMode } from "../../components/UserLayout"
 import { Link, useNavigate } from "react-router-dom"
-import { ArrowLeft, Search, MoreVertical, ChevronRight, Star, RotateCcw, AlertCircle, Loader2, Clock, Receipt } from "lucide-react"
+import { ArrowLeft, Search, MoreVertical, ChevronRight, Star, RotateCcw, Loader2, Clock } from "lucide-react"
 import { orderAPI, api, API_ENDPOINTS } from "@/lib/api"
 import { toast } from "sonner"
 import { getCompanyNameAsync } from "@/lib/utils/businessSettings"
@@ -332,6 +332,7 @@ export default function Orders() {
                 return popName || orderName || "Restaurant";
               })(),
               restaurantId: order.restaurantId?._id || order.restaurantId,
+              restaurantSlug: order.restaurantId?.slug || null,
               // Prefer outlet profile photo; fall back to any order-provided restaurant image.
               restaurantImage: resolveMediaUrl(
                 pickUrl(
@@ -830,124 +831,68 @@ Order again from this restaurant in the ${companyName} app.`
             )
             const isRestaurantCancelled = order.isRestaurantCancelled || order.status === 'restaurant_cancelled'
             const isUserCancelled = order.isUserCancelled || (isCancelled && order.cancelledBy === 'user')
-            const location = order.restaurantLocation || `${order.address?.city || ''}, ${order.address?.state || ''}`.trim() || 'Location not available'
+            const location = order.restaurantLocation || order.address?.city || ''
+            const statusLine = paymentFailed
+              ? { text: 'Payment failed', cls: 'text-red-500' }
+              : isRestaurantCancelled
+                ? { text: 'Restaurant cancelled', cls: 'text-red-500' }
+                : isUserCancelled
+                  ? { text: 'Cancelled by you', cls: 'text-gray-500' }
+                  : isCancelled
+                    ? { text: 'Cancelled', cls: 'text-gray-500' }
+                    : isDelivered
+                      ? { text: 'Delivered', cls: 'text-gray-500' }
+                      : { text: order.status === 'preparing' ? 'Preparing' : order.status === 'outForDelivery' ? 'Out for delivery' : 'Order confirmed', cls: 'text-orange-600' }
 
             return (
-              <div key={order.id} className="relative bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-                {/* Card Header: Restaurant Info */}
-                <div className="flex items-start justify-between p-4 pb-2">
-                  <div className="flex gap-3">
-                    <div className="flex-1 min-w-0">
-                      <h3 className="font-semibold text-gray-800 text-lg leading-tight">{order.restaurant}</h3>
-                      <p className="text-xs text-gray-500 mt-0.5">{location}</p>
-                      {order.orderId && (
-                        <Link 
-                          to={`/user/orders/${order.id}/details`}
-                          className="text-xs text-gray-600 mt-0.5 font-mono hover:text-[#E23744] transition-colors flex items-center gap-1 cursor-pointer"
-                        >
-                          Order #{order.orderId}
-                          <ChevronRight className="w-3 h-3" />
-                        </Link>
-                      )}
-                      {order.deliveryPartnerName && (
-                        <p className="text-xs text-gray-600 mt-1">
-                          <span className="font-medium">Delivery:</span> {order.deliveryPartnerName}
-                          {order.deliveryPartnerPhone && ` • ${order.deliveryPartnerPhone}`}
-                        </p>
-                      )}
-                      {order.restaurantId && (
-                        <Link to={`/user/restaurants/${order.restaurantId}`}>
-                          <button className="text-xs text-red-500 font-medium flex items-center mt-1 hover:text-red-600">
-                            View menu <span className="ml-0.5">▸</span>
-                          </button>
-                        </Link>
-                      )}
+              <div key={order.id} className="relative bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+                {/* Header: restaurant photo, name, area, view menu */}
+                <div className="flex items-start gap-3 p-4 pb-3">
+                  {order.restaurantImage ? (
+                    <img src={order.restaurantImage} alt={order.restaurant} className="w-14 h-14 rounded-xl object-cover flex-shrink-0 bg-gray-100" />
+                  ) : (
+                    <div className="w-14 h-14 rounded-xl bg-gray-100 flex items-center justify-center flex-shrink-0 text-xl font-bold text-gray-400">
+                      {(order.restaurant || 'R').charAt(0)}
                     </div>
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <h3 className="font-bold text-gray-900 text-[17px] leading-tight truncate">{order.restaurant}</h3>
+                    {location && <p className="text-sm text-gray-500 mt-0.5 truncate">{location}</p>}
+                    {order.restaurantId && (
+                      <Link to={`/user/restaurants/${order.restaurantSlug || order.restaurantId}`} className="text-sm text-red-500 font-medium inline-flex items-center mt-0.5 hover:text-red-600">
+                        View menu <span className="ml-0.5 text-xs">▸</span>
+                      </Link>
+                    )}
                   </div>
-                  
-                  <button
-                    type="button"
-                    onClick={() => toggleMenuForOrder(order.id)}
-                    className="p-1 rounded-full hover:bg-gray-100 transition-colors"
-                  >
-                    <MoreVertical className="w-5 h-5 text-gray-400" />
+                  <button type="button" onClick={() => toggleMenuForOrder(order.id)} className="p-1 -mr-1 rounded-full hover:bg-gray-100 transition-colors">
+                    <MoreVertical className="w-5 h-5 text-gray-700" />
                   </button>
                 </div>
 
-                {/* Three-dots dropdown menu */}
                 {activeMenuOrderId === order.id && (
-                  <div className="absolute right-3 top-10 z-20 w-40 rounded-xl bg-white shadow-lg border border-gray-100 py-1 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => handleShareRestaurant(order)}
-                      className="w-full text-left px-3 py-2 hover:bg-gray-50 text-gray-800"
-                    >
+                  <div className="absolute right-3 top-12 z-20 w-40 rounded-xl bg-white shadow-lg border border-gray-100 py-1 text-xs">
+                    <button type="button" onClick={() => handleShareRestaurant(order)} className="w-full text-left px-3 py-2 hover:bg-gray-50 text-gray-800">
                       Share restaurant
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleViewOrderDetails(order)}
-                      className="w-full text-left px-3 py-2 hover:bg-gray-50 text-gray-800"
-                    >
+                    <button type="button" onClick={() => handleViewOrderDetails(order)} className="w-full text-left px-3 py-2 hover:bg-gray-50 text-gray-800">
                       Order details
                     </button>
                   </div>
                 )}
 
-                {/* Separator */}
-                <div className="border-t border-dashed border-gray-200 mx-4 my-1"></div>
+                <div className="border-t border-gray-100 mx-4"></div>
 
-                {/* Order ID Card (hidden on orders list) */}
-
-                {/* Items List */}
-                <div className="px-4 py-2 space-y-2">
+                {/* Items */}
+                <div className="px-4 py-3 space-y-2">
                   {order.items && order.items.length > 0 ? (
                     order.items.map((item, idx) => {
                       const isVeg = item.isVeg !== undefined ? item.isVeg : (item.category === 'veg' || item.type === 'veg')
-                      const itemName = item.name || item.foodName || 'Item'
-                      const itemQuantity = item.quantity || 1
-                      const itemPrice = item.price || 0
-                      const itemTotal = itemQuantity * itemPrice
-                      
                       return (
-                        <div key={item._id || item.id || item.itemId || idx} className="flex items-start gap-3">
-                          {/* Item Image (hidden on orders list) */}
-                          
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-start gap-2">
-                              {/* Veg/Non-Veg Icon */}
-                              <div className={`w-4 h-4 border ${isVeg ? 'border-green-600' : 'border-red-600'} flex items-center justify-center p-[2px] flex-shrink-0 mt-0.5`}>
-                                <div className={`w-full h-full rounded-full ${isVeg ? 'bg-green-600' : 'bg-red-600'}`}></div>
-                              </div>
-                              <div className="flex-1 min-w-0">
-                                <span className="text-sm text-gray-800 font-medium block">
-                                  {itemQuantity} x {itemName}
-                                </span>
-                                {item.description && (
-                                  <p className="text-xs text-gray-500 mt-0.5 line-clamp-1">{item.description}</p>
-                                )}
-                              </div>
-                              <div className="text-right flex-shrink-0">
-                                {order.items.length === 1 && (order.pricing?.adminOfferDiscount > 0 || order.pricing?.discount > 0) ? (
-                                  <div>
-                                    <span className="text-xs text-gray-400 line-through mr-1">
-                                      ₹{itemTotal.toFixed(2)}
-                                    </span>
-                                    <span className="text-sm font-bold text-gray-900">
-                                      ₹{Number(order.total || order.pricing?.total || 0).toFixed(2)}
-                                    </span>
-                                  </div>
-                                ) : (
-                                  <span className="text-sm font-semibold text-gray-800">
-                                    ₹{itemTotal.toFixed(2)}
-                                  </span>
-                                )}
-                                {itemQuantity > 1 && (
-                                  <p className="text-xs text-gray-500">₹{itemPrice.toFixed(2)} each</p>
-                                )}
-                              </div>
-                            </div>
+                        <div key={item._id || item.id || item.itemId || idx} className="flex items-center gap-2.5">
+                          <div className={`w-4 h-4 border ${isVeg ? 'border-green-600' : 'border-red-600'} rounded-[3px] flex items-center justify-center p-[2px] flex-shrink-0`}>
+                            <div className={`w-full h-full rounded-full ${isVeg ? 'bg-green-600' : 'bg-red-600'}`}></div>
                           </div>
+                          <span className="text-[15px] text-gray-700">{item.quantity || 1} x {item.name || item.foodName || 'Item'}</span>
                         </div>
                       )
                     })
@@ -956,164 +901,61 @@ Order again from this restaurant in the ${companyName} app.`
                   )}
                 </div>
 
-                {/* Total / Promo Discount Summary */}
-                {(order.pricing?.adminOfferDiscount > 0 || order.pricing?.discount > 0 || (order.items && order.items.length > 1)) && (
-                  <div className="px-4 py-1.5 flex items-center justify-between bg-gray-50/80 text-xs border-t border-gray-100">
-                    <span className="text-gray-500">
-                      {order.pricing?.adminOfferDiscount > 0 ? (
-                        <span className="text-emerald-700 font-medium">
-                          Promo ({order.pricing.adminOfferName || "Applied"}): -₹{Number(order.pricing.adminOfferDiscount).toFixed(2)}
-                        </span>
-                      ) : order.pricing?.discount > 0 ? (
-                        <span className="text-emerald-700 font-medium">
-                          Discount: -₹{Number(order.pricing.discount).toFixed(2)}
-                        </span>
-                      ) : (
-                        "Order Total"
-                      )}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-gray-400 text-[11px]">Paid:</span>
-                      <span className="font-bold text-gray-900 text-sm">
-                        ₹{Number(order.total || order.pricing?.total || 0).toFixed(2)}
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {/* Date and Payment Info */}
-                <div className="px-4 py-2 flex items-center justify-between">
-                  <div className="flex-1">
-                    <p className="text-xs text-gray-400">Order placed on {formatDate(order.createdAt)}</p>
-                    {order.deliveredAt && (
-                      <p className="text-xs text-gray-400 mt-0.5">Delivered on {formatDate(order.deliveredAt)}</p>
-                    )}
-                    {order.payment && (
-                      <p className="text-xs text-gray-500 mt-1">
-                        Payment: <span className="font-medium capitalize">
-                          {order.payment.method === 'cash' || order.payment.method === 'cod' ? 'Cash on Delivery' :
-                           order.payment.method === 'wallet' ? 'Wallet' :
-                           order.payment.method === 'razorpay' ? 'Online' :
-                           order.payment.method || 'N/A'}
-                        </span>
-                        {order.payment.status && (
-                          <span className={`ml-2 px-1.5 py-0.5 rounded text-[10px] font-medium ${
-                            order.payment.status === 'completed' ? 'bg-green-100 text-green-700' :
-                            order.payment.status === 'failed' ? 'bg-red-100 text-red-700' :
-                            order.payment.status === 'pending' ? 'bg-yellow-100 text-yellow-700' :
-                            'bg-gray-100 text-gray-700'
-                          }`}>
-                            {order.payment.status}
-                          </span>
-                        )}
-                      </p>
-                    )}
-                    {isDelivered && !paymentFailed && (
-                      <p className="text-xs font-medium text-green-600 mt-1">✓ Delivered</p>
-                    )}
-                    {isRestaurantCancelled && (
-                      <p className="text-xs font-medium text-red-500 mt-1">✗ Restaurant Cancelled</p>
-                    )}
-                    {isUserCancelled && (
-                      <p className="text-xs font-medium text-gray-500 mt-1">✗ Cancelled by you</p>
-                    )}
-                    {hasRefundInfo && (
-                      <div className="mt-1">
-                        <p className="text-xs font-semibold text-blue-700">
-                          ₹{Number(order.refundAmount).toFixed(2)}{" "}
-                          {order.refundStatus === "processed"
-                            ? "Refunded"
-                            : "Refund initiated"}
-                        </p>
-                        <p className="text-[11px] text-blue-600/90">
-                          {refundTimelineText}
-                        </p>
-                      </div>
-                     )}
-                    {isCancelled && !isRestaurantCancelled && !isUserCancelled && (
-                      <p className="text-xs font-medium text-gray-500 mt-1">✗ Cancelled</p>
-                    )}
-                  </div>
-                  <div className="flex items-center ml-4">
-                    <Link to={`/user/orders/${order.id}`}>
-                      <button className="text-xs text-red-500 font-medium hover:text-red-600 flex items-center gap-1">
-                        View Details
-                        <ChevronRight className="w-4 h-4" />
-                      </button>
-                    </Link>
-                  </div>
-                </div>
-
-                {/* Separator */}
                 <div className="border-t border-gray-100 mx-4"></div>
 
-                {/* Card Footer: Actions */}
-                <div className="px-4 py-3 flex items-center justify-between">
-                  {/* Left Side: Rating or Error */}
-                  {isRestaurantCancelled ? (
-                    <div className="flex flex-col gap-1">
-                      <div className="flex items-center gap-2">
-                        <div className="bg-red-100 p-1 rounded-full">
-                          <AlertCircle className="w-4 h-4 text-red-500" />
-                        </div>
-                        <span className="text-xs font-semibold text-red-500">Restaurant Cancelled</span>
+                {/* Placed on + status | total paid */}
+                <div className="px-4 py-3 flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm text-gray-500">Order placed on {formatDate(order.createdAt)}</p>
+                    <p className={`text-sm mt-1 ${statusLine.cls}`}>{statusLine.text}</p>
+                    {!isDelivered && !isCancelled && countdowns[order.id] > 0 && (
+                      <div className="flex items-center gap-1 mt-1 text-xs text-orange-600 font-medium">
+                        <Clock size={12} />
+                        <span>{countdowns[order.id]} min{countdowns[order.id] !== 1 ? 's' : ''} remaining</span>
                       </div>
-                      <p className="text-xs text-gray-600 ml-7">Refund will be processed in 24-48 hours</p>
-                    </div>
-                  ) : paymentFailed ? (
-                    <div className="flex items-center gap-2">
-                      <div className="bg-red-100 p-1 rounded-full">
-                        <AlertCircle className="w-4 h-4 text-red-500" />
+                    )}
+                    {hasRefundInfo ? (
+                      <div className="mt-1">
+                        <p className="text-xs font-semibold text-blue-700">
+                          ₹{Number(order.refundAmount).toFixed(2)} {order.refundStatus === 'processed' ? 'Refunded' : 'Refund initiated'}
+                        </p>
+                        <p className="text-[11px] text-blue-600/90">{refundTimelineText}</p>
                       </div>
-                      <span className="text-xs font-semibold text-red-500">Payment failed</span>
-                    </div>
-                  ) : isDelivered && order.rating ? (
-                    <div>
+                    ) : isRestaurantCancelled ? (
+                      <p className="text-xs text-gray-500 mt-1">Refund will be processed in 24-48 hours</p>
+                    ) : null}
+                  </div>
+                  <Link to={`/user/orders/${order.id}`} className="flex items-center text-[15px] font-semibold text-gray-800 whitespace-nowrap hover:text-gray-900">
+                    ₹{Number(order.total || order.pricing?.total || 0).toFixed(2)}
+                    <ChevronRight className="w-4 h-4 text-gray-500" />
+                  </Link>
+                </div>
+
+                {/* Footer: rating + reorder (delivered only) */}
+                {isDelivered && !paymentFailed && (
+                  <div className="px-4 pb-4 flex items-center justify-between gap-3">
+                    {order.rating ? (
                       <div className="flex items-center gap-1">
-                        <span className="text-sm text-gray-800">You rated</span>
+                        <span className="text-sm text-gray-700">You rated</span>
                         <div className="flex bg-yellow-400 text-white px-1 rounded text-[10px] items-center gap-0.5 h-4">
                           {order.rating}<Star className="w-2 h-2 fill-current" />
                         </div>
                       </div>
-                    </div>
-                  ) : isDelivered ? (
-                    <div>
-                      <p className="text-xs text-gray-500">Order delivered</p>
-                      {!hasSeenRatingPopup && (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenRating(order)}
-                          className="text-xs text-red-500 font-medium mt-0.5 flex items-center"
-                        >
-                          Rate order <span className="ml-0.5">▸</span>
-                        </button>
-                      )}
-                    </div>
-                  ) : (
-                    <div>
-                      <p className="text-xs text-gray-500">{order.status === 'preparing' ? 'Preparing' : order.status === 'outForDelivery' ? 'Out for delivery' : order.status === 'confirmed' ? 'Order confirmed' : ''}</p>
-                      {/* Countdown Timer */}
-                      {countdowns[order.id] && countdowns[order.id] > 0 && (
-                        <div className="flex items-center gap-1 mt-1 text-xs text-orange-600 font-medium">
-                          <Clock size={12} />
-                          <span>{countdowns[order.id]} min{countdowns[order.id] !== 1 ? 's' : ''} remaining</span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Right Side: Reorder Button */}
-                  {isDelivered && !paymentFailed && (
-                    <button 
+                    ) : !hasSeenRatingPopup ? (
+                      <button type="button" onClick={() => handleOpenRating(order)} className="text-sm text-red-500 font-medium flex items-center">
+                        Rate order <span className="ml-0.5 text-xs">▸</span>
+                      </button>
+                    ) : <span />}
+                    <button
                       onClick={() => handleReorder(order)}
                       disabled={isAppOffline}
-                      className="bg-[#86002B] hover:bg-[#700024] text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-1 shadow-sm transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed"
+                      className="bg-[#EF4F5F] hover:bg-[#E23744] text-white px-6 py-2.5 rounded-xl text-[15px] font-semibold flex items-center gap-1.5 transition-colors disabled:bg-gray-400 disabled:cursor-not-allowed"
                     >
-                      <RotateCcw className="w-3.5 h-3.5" />
+                      <RotateCcw className="w-4 h-4" />
                       Reorder
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
             )
           })

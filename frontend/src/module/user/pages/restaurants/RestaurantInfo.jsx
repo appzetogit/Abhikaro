@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { useLocation, useNavigate, useParams } from "react-router-dom"
 import { ArrowLeft, MapPin, Phone, Navigation } from "lucide-react"
-import { restaurantAPI, diningAPI } from "@/lib/api"
+import { restaurantAPI } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import AnimatedPage from "../../components/AnimatedPage"
 import { toast } from "sonner"
@@ -50,17 +50,8 @@ export default function RestaurantInfo() {
       if (restaurant || !slug) return
       try {
         setLoading(true)
-        let data = null
-        try {
-          const resp = await diningAPI.getRestaurantBySlug(slug)
-          data = resp?.data?.data || null
-        } catch {
-          // fallback below
-        }
-        if (!data) {
-          const resp = await restaurantAPI.getRestaurantById(slug)
-          data = resp?.data?.data || null
-        }
+        const resp = await restaurantAPI.getRestaurantById(slug)
+        const data = resp?.data?.data || null
         if (data) {
           const actualRestaurant = data?.restaurant || data
           const cachedRestaurant = getCachedRestaurant()

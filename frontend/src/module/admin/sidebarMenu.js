@@ -84,11 +84,6 @@ export const sidebarMenuData = [
             permissionId: "page.restaurants_list",
           },
           {
-            label: "Restaurant Commission",
-            path: "/admin/restaurants/commission",
-            permissionId: "page.restaurant_commission",
-          },
-          {
             label: "Restaurant Complaints",
             path: "/admin/restaurants/complaints",
             permissionId: "page.restaurant_complaints",
@@ -507,40 +502,6 @@ export const sidebarMenuData = [
         path: "/admin/hero-banner-management",
         icon: "Image",
         permissionId: "page.hero_banner_management",
-      },
-    ],
-  },
-  {
-    type: "section",
-    label: "DINING MANAGEMENT",
-    items: [
-      {
-        type: "link",
-        label: "Dining Banners",
-        path: "/admin/dining-management",
-        icon: "UtensilsCrossed",
-        permissionId: "page.dining_banners",
-      },
-      {
-        type: "link",
-        label: "Dining List",
-        path: "/admin/dining-list",
-        icon: "FileText",
-        permissionId: "page.dining_list",
-      },
-      {
-        type: "link",
-        label: "Dining Coupons",
-        path: "/admin/dining/coupons",
-        icon: "Tag",
-        permissionId: "page.dining_coupons",
-      },
-      {
-        type: "link",
-        label: "Dining Earnings",
-        path: "/admin/dining/earnings",
-        icon: "TrendingUp",
-        permissionId: "page.dining_earnings",
       },
     ],
   },

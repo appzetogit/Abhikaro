@@ -710,7 +710,7 @@ export const getOrders = asyncHandler(async (req, res) => {
 
         restaurantEarning = Math.max(0, subtotal - discount);
         deliveryEarning = deliveryFee ? Number((deliveryFee * 0.8).toFixed(2)) : 0;
-        adminEarning = Math.max(0, orderAmount - restaurantEarning - deliveryEarning);
+        adminEarning = Math.max(0, orderAmount - restaurantEarning); // rider is paid separately, not from admin share
       }
 
       // Build a human‑readable restaurant address if available
@@ -1428,7 +1428,7 @@ export const getOrderById = asyncHandler(async (req, res) => {
               deliveryEarning = Number(est) || 0;
             }
           }
-          adminEarning = Math.max(0, orderAmount - restaurantEarning - deliveryEarning);
+          adminEarning = Math.max(0, orderAmount - restaurantEarning); // rider is paid separately, not from admin share
         }
       }
 
@@ -1526,9 +1526,9 @@ export const getOrderById = asyncHandler(async (req, res) => {
         } catch (_) {}
       }
 
-      // Balance admin earning so split adds up correctly to orderAmount: total = restaurant + delivery + admin + hotel
-      if (deliveryEarning > 0 && restaurantEarning > 0) {
-        adminEarning = Math.max(0, Math.round((orderAmount - restaurantEarning - deliveryEarning - hotelEarning) * 100) / 100);
+      // Admin = total - restaurant - hotel. Rider earning is paid separately into the rider wallet.
+      if (restaurantEarning > 0) {
+        adminEarning = Math.max(0, Math.round((orderAmount - restaurantEarning - hotelEarning) * 100) / 100);
       }
 
       order.earnings = {

@@ -11,19 +11,11 @@ import { LocationProvider } from "@/lib/context/LocationContext"
 
 // Home & Discovery
 const Home = lazy(() => import("../pages/Home"))
-const Dining = lazy(() => import("../pages/Dining"))
-const DiningRestaurants = lazy(() => import("../pages/DiningRestaurants"))
-const DiningCategory = lazy(() => import("../pages/DiningCategory"))
 const Under250 = lazy(() => import("../pages/Under250"))
 const CategoryPage = lazy(() => import("../pages/CategoryPage"))
 
 const RestaurantDetails = lazy(() => import("../pages/restaurants/RestaurantDetails"))
 const RestaurantInfo = lazy(() => import("../pages/restaurants/RestaurantInfo"))
-const DiningRestaurantDetails = lazy(() => import("../pages/dining/DiningRestaurantDetails"))
-const TableBooking = lazy(() => import("../pages/dining/TableBooking"))
-const TableBookingConfirmation = lazy(() => import("../pages/dining/TableBookingConfirmation"))
-const TableBookingSuccess = lazy(() => import("../pages/dining/TableBookingSuccess"))
-const MyBookings = lazy(() => import("../pages/dining/MyBookings"))
 const SearchResults = lazy(() => import("../pages/SearchResults"))
 
 // Cart
@@ -125,14 +117,6 @@ export default function UserRouter() {
           <Route element={<ProtectedRoute requiredRole="user" loginPath="/user/auth/sign-in"><Outlet /></ProtectedRoute>}>
             {/* Home & Discovery */}
             <Route path="/" element={<UserPreventRedirect><Home /></UserPreventRedirect>} />
-            <Route path="/dining" element={<Dining />} />
-            <Route path="/dining/restaurants" element={<DiningRestaurants />} />
-            <Route path="/dining/:category" element={<DiningCategory />} />
-            <Route path="/dining/:diningType/:slug" element={<DiningRestaurantDetails />} />
-            <Route path="/dining/book/:slug" element={<TableBooking />} />
-            <Route path="/dining/book-confirmation" element={<TableBookingConfirmation />} />
-            <Route path="/dining/book-success" element={<TableBookingSuccess />} />
-            <Route path="/bookings" element={<MyBookings />} />
             <Route path="/under-250" element={<Under250 />} />
             <Route path="/category/:category" element={<CategoryPage />} />
             <Route path="/restaurants/:slug" element={<RestaurantDetails />} />

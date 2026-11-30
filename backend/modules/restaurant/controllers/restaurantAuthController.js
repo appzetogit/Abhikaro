@@ -12,6 +12,10 @@ import { normalizePhoneNumber } from "../../../shared/utils/phoneUtils.js";
 import { handleAuthFcmToken } from "../../fcm/services/notificationTriggers.js";
 import winston from "winston";
 
+// Mobile app (abhikarorestaurant) cannot rely on httpOnly cookies, so it gets the
+// refresh token in the body. Web never sends this header, so its cookie-only flow is unchanged.
+const isMobileClient = (req) => String(req.get("x-client-platform") || "").toLowerCase() === "mobile";
+
 /**
  * Build phone query that searches in multiple formats (with/without country code)
  * This handles both old data (without country code) and new data (with country code)
@@ -129,6 +133,9 @@ export const verifyOTP = asyncHandler(async (req, res) => {
     // For login/auto-register flows we may derive a default name (especially for phone OTP)
     // so that we don't have to block the OTP screen asking for restaurant name.
     let effectiveName = name;
+    if (!effectiveName && normalizedPhone && purpose === "login") {
+      effectiveName = `Restaurant ${normalizedPhone.slice(-4)}`;
+    }
 
     if (purpose === "register") {
       // Registration flow
@@ -718,6 +725,7 @@ export const verifyOTP = asyncHandler(async (req, res) => {
     // Return access token and restaurant info
     return successResponse(res, 200, "Authentication successful", {
       accessToken: tokens.accessToken,
+      ...(isMobileClient(req) && { refreshToken: tokens.refreshToken }),
       restaurant: {
         id: restaurant._id,
         restaurantId: restaurant.restaurantId,
@@ -835,6 +843,7 @@ export const register = asyncHandler(async (req, res) => {
 
   return successResponse(res, 201, "Registration successful", {
     accessToken: tokens.accessToken,
+    ...(isMobileClient(req) && { refreshToken: tokens.refreshToken }),
     restaurant: {
       id: restaurant._id,
       restaurantId: restaurant.restaurantId,
@@ -939,6 +948,7 @@ export const login = asyncHandler(async (req, res) => {
 
   return successResponse(res, 200, "Login successful", {
     accessToken: tokens.accessToken,
+    ...(isMobileClient(req) && { refreshToken: tokens.refreshToken }),
     restaurant: {
       id: restaurant._id,
       restaurantId: restaurant.restaurantId,
@@ -1019,7 +1029,9 @@ export const resetPassword = asyncHandler(async (req, res) => {
  */
 export const refreshToken = asyncHandler(async (req, res) => {
   // Get refresh token from cookie
-  const refreshToken = req.cookies?.refreshToken;
+  const refreshToken =
+    req.cookies?.refreshToken ||
+    (isMobileClient(req) ? req.body?.refreshToken : undefined);
 
   if (!refreshToken) {
     return errorResponse(res, 401, "Refresh token not found");
@@ -1425,6 +1437,7 @@ export const firebaseGoogleLogin = asyncHandler(async (req, res) => {
       "Firebase Google authentication successful",
       {
         accessToken: tokens.accessToken,
+        ...(isMobileClient(req) && { refreshToken: tokens.refreshToken }),
         restaurant: {
           id: restaurant._id,
           restaurantId: restaurant.restaurantId,

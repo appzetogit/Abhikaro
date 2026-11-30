@@ -88,7 +88,8 @@ export async function notifyRestaurantNewOrder(order, restaurantId, paymentMetho
       items: order.items.map(item => ({
         name: item.name,
         quantity: item.quantity,
-        price: item.price
+        price: item.price,
+        restaurantPrice: item.restaurantPrice ?? null,
       })),
       total: order.pricing.total,
       customerAddress: {

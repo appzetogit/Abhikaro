@@ -5,11 +5,11 @@ import Zone from '../../admin/models/Zone.js';
 import DiningCategory from '../../dining/models/DiningCategory.js';
 import { successResponse, errorResponse } from '../../../shared/utils/response.js';
 import { uploadToCloudinary, deleteFromCloudinary } from '../../../shared/utils/cloudinaryService.js';
-import { initializeCloudinary } from '../../../config/cloudinary.js';
 import asyncHandler from '../../../shared/middleware/asyncHandler.js';
 import mongoose from 'mongoose';
 import { getCache, setCache, generateCacheKey, CACHE_TTL, invalidateCachePattern } from '../../../shared/utils/cache.js';
 import { isPointInZone } from '../../../shared/utils/zoneUtils.js';
+import RestaurantCommission, { markupMenu } from '../../admin/models/RestaurantCommission.js';
 
 /**
  * Check if a restaurant's location (pin) is within any active zone
@@ -1231,7 +1231,6 @@ export const uploadProfileImage = asyncHandler(async (req, res) => {
     }
 
     // Initialize Cloudinary if not already initialized
-    await initializeCloudinary();
 
     const restaurantId = req.restaurant._id;
     const restaurant = await Restaurant.findById(restaurantId);
@@ -1295,7 +1294,6 @@ export const uploadMenuImage = asyncHandler(async (req, res) => {
     }
 
     // Initialize Cloudinary if not already initialized
-    await initializeCloudinary();
 
     const restaurantId = req.restaurant._id;
     const restaurant = await Restaurant.findById(restaurantId);
@@ -1606,10 +1604,11 @@ export const getRestaurantsWithDishesUnder250 = async (req, res) => {
     const processRestaurant = async (restaurant) => {
       try {
         // Get menu for this restaurant
-        const menu = await Menu.findOne({ 
-          restaurant: restaurant._id,
-          isActive: true 
-        }).lean();
+        // Customer prices (admin markup applied) so the ₹250 filter matches what users pay
+        const menu = markupMenu(
+          await Menu.findOne({ restaurant: restaurant._id, isActive: true }).lean(),
+          await RestaurantCommission.getMarkupPercent(restaurant._id),
+        );
 
         if (!menu || !menu.sections || menu.sections.length === 0) {
           return null; // Skip restaurants without menus

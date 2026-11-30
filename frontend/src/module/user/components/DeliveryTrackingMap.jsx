@@ -5,10 +5,10 @@ import bikeLogo from '@/assets/bikelogo.png';
 import restaurantIcon from '@/assets/restauranticon.png';
 import homeIcon from '@/assets/homeicon.png';
 import { RouteBasedAnimationController, updateMarkerIconRotation } from '@/module/user/utils/routeBasedAnimation';
-import { extractPolylineFromDirections, findNearestPointOnPolyline } from '@/module/delivery/utils/liveTrackingPolyline';
-import { calculateBearingFromLocations } from '@/module/delivery/utils/bearingCalculation';
-import { snapToPolyline, detectOffRoute, PolylineAnimationController } from '@/module/delivery/utils/enhancedMapMatching';
-import { StrictPolylineController, calculateProgressOnPolyline, getPointOnPolylineByProgress, calculateBearingAtProgress } from '@/module/delivery/utils/strictPolylineTracking';
+import { extractPolylineFromDirections, findNearestPointOnPolyline } from '@/module/user/utils/liveTrackingPolyline';
+import { calculateBearingFromLocations } from '@/module/user/utils/bearingCalculation';
+import { snapToPolyline, detectOffRoute, PolylineAnimationController } from '@/module/user/utils/enhancedMapMatching';
+import { StrictPolylineController, calculateProgressOnPolyline, getPointOnPolylineByProgress, calculateBearingAtProgress } from '@/module/user/utils/strictPolylineTracking';
 import { preloadGoogleMaps } from '@/utils/mapsPreload';
 import './DeliveryTrackingMap.css';
 

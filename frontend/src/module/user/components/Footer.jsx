@@ -63,8 +63,6 @@ export default function Footer() {
     ],
     restaurants: [
       { name: "Partner With Us", href: "/user/help" },
-      { name: "Restaurant Login", href: "/restaurant" },
-      { name: "Delivery", href: "/delivery" },
     ],
   }
 

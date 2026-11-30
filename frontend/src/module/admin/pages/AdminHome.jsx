@@ -23,7 +23,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts"
-import { Activity, ArrowUpRight, ShoppingBag, CreditCard, Truck, Receipt, DollarSign, Store, UserCheck, Package, UserCircle, Clock, CheckCircle, Plus, QrCode, UtensilsCrossed, TrendingUp } from "lucide-react"
+import { Activity, ArrowUpRight, ShoppingBag, CreditCard, Truck, Receipt, DollarSign, Store, UserCheck, Package, UserCircle, Clock, CheckCircle, Plus, QrCode } from "lucide-react"
 import { adminAPI } from "@/lib/api"
 
 const getCachedData = (key, fallback) => {
@@ -52,11 +52,6 @@ export default function AdminHome() {
   const [isLoading, setIsLoading] = useState(false)
   const [dashboardData, setDashboardData] = useState(() => getCachedData("admin_dashboard_stats_cache", null))
   const [hotelCountOverride, setHotelCountOverride] = useState(() => getCachedData("admin_hotel_count_cache", null))
-  const [diningData, setDiningData] = useState(() => getCachedData("admin_dining_stats_cache", {
-    enabledRestaurantsCount: 0,
-    totalCommission: 0,
-    restaurantEarnings: 0
-  }))
   const [deliveryLeaderboard, setDeliveryLeaderboard] = useState(() => getCachedData("admin_delivery_leaderboard_cache", []))
   const [deliveryLeaderboardLoading, setDeliveryLeaderboardLoading] = useState(false)
   const filtersRequestRef = useRef({ zone: "all", timeFilter: "overall", startDate: "", endDate: "" })
@@ -98,33 +93,6 @@ export default function AdminHome() {
 
     fetchHotelCount()
   }, [])
-
-  // Fetch dining earnings summary (enabled restaurants count taken directly from dashboardData)
-  useEffect(() => {
-    const fetchDiningData = async () => {
-      try {
-        const earningsRes = await adminAPI.getDiningEarnings({})
-        let summary = {}
-        if (earningsRes?.data?.success && earningsRes.data?.data) {
-          summary = earningsRes.data.data.summary || {}
-        }
-
-        setDiningData((prev) => {
-          const newDiningData = {
-            enabledRestaurantsCount: dashboardData?.diningRestaurantsEnabled ?? prev.enabledRestaurantsCount ?? 0,
-            totalCommission: summary.totalCommissionEarned || 0,
-            restaurantEarnings: summary.totalRestaurantEarnings || 0
-          }
-          setCachedData("admin_dining_stats_cache", newDiningData)
-          return newDiningData
-        })
-      } catch (error) {
-        console.error("❌ Error fetching dining data:", error)
-      }
-    }
-
-    fetchDiningData()
-  }, [dashboardData?.diningRestaurantsEnabled])
 
   // Fetch dashboard stats when filters change
   useEffect(() => {
@@ -287,12 +255,6 @@ export default function AdminHome() {
   const totalHotels = hotelCountOverride ?? (dashboardData?.hotels?.total || 0)
   const pendingOrders = dashboardData?.orderStats?.pending || 0
   const completedOrders = dashboardData?.orderStats?.completed || 0
-  const diningStats = {
-    pending: dashboardData?.diningStats?.pending || 0,
-    booked: dashboardData?.diningStats?.booked || 0,
-    cancelled: dashboardData?.diningStats?.cancelled || 0,
-    billDone: dashboardData?.diningStats?.billDone || 0,
-  }
 
   const pieData = orderStats.map((item) => ({
     name: item.label,
@@ -451,7 +413,7 @@ export default function AdminHome() {
               helper={`Commission ₹${commissionTotal.toFixed(2)} + Platform ₹${platformFeeTotal.toFixed(2)} + Delivery ₹${deliveryFeeTotal.toFixed(2)} + GST ₹${gstTotal.toFixed(2)}`}
               icon={<DollarSign className="h-5 w-5 text-green-600" />}
               accent="bg-green-200/40"
-              onClick={() => navigate("/admin/restaurants/commission")}
+              onClick={() => navigate("/admin/restaurants")}
               loading={!dashboardData}
             />
             <MetricCard
@@ -542,31 +504,6 @@ export default function AdminHome() {
               icon={<CheckCircle className="h-5 w-5 text-emerald-600" />}
               accent="bg-emerald-200/40"
               onClick={() => navigate("/admin/orders/delivered")}
-              loading={!dashboardData}
-            />
-            <MetricCard
-              title="Dining restaurants enabled"
-              value={diningData.enabledRestaurantsCount.toLocaleString("en-IN")}
-              helper="Active dining restaurants"
-              icon={<UtensilsCrossed className="h-5 w-5 text-teal-600" />}
-              accent="bg-teal-200/40"
-              onClick={() => navigate("/admin/restaurants")}
-              loading={!dashboardData}
-            />
-            <MetricCard
-              title="Total dining commission"
-              value={`₹${diningData.totalCommission.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-              helper="Admin commission from dining"
-              icon={<DollarSign className="h-5 w-5 text-rose-600" />}
-              accent="bg-rose-200/40"
-              loading={!dashboardData}
-            />
-            <MetricCard
-              title="Restaurant dining earnings"
-              value={`₹${diningData.restaurantEarnings.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-              helper="Total restaurant earnings"
-              icon={<TrendingUp className="h-5 w-5 text-violet-600" />}
-              accent="bg-violet-200/40"
               loading={!dashboardData}
             />
           </div>
@@ -692,7 +629,7 @@ export default function AdminHome() {
             </Card>
           </div>
 
-          <div className="grid gap-4 lg:grid-cols-3">
+          <div className="grid gap-4 lg:grid-cols-2">
             <Card className="border-neutral-200 bg-white">
               <CardHeader className="flex items-center justify-between border-b border-neutral-200 pb-4">
                 <CardTitle className="text-lg text-neutral-900">Momentum snapshot</CardTitle>
@@ -754,32 +691,6 @@ export default function AdminHome() {
                     ))}
                   </div>
                 )}
-              </CardContent>
-            </Card>
-            <Card className="border-neutral-200 bg-white">
-              <CardHeader className="border-b border-neutral-200 pb-4">
-                <CardTitle className="text-lg text-neutral-900">Dining stats</CardTitle>
-                <p className="text-sm text-neutral-500">Pending, booked, cancelled, bill done</p>
-              </CardHeader>
-              <CardContent className="pt-4 h-64">
-                <div className="grid h-full grid-cols-2 gap-3">
-                  <div className="flex flex-col justify-between rounded-xl border border-neutral-200 bg-white px-3 py-3">
-                    <p className="text-xs text-neutral-600">Pending</p>
-                    <p className="text-xl font-semibold text-neutral-900">{diningStats.pending}</p>
-                  </div>
-                  <div className="flex flex-col justify-between rounded-xl border border-neutral-200 bg-white px-3 py-3">
-                    <p className="text-xs text-neutral-600">Booked</p>
-                    <p className="text-xl font-semibold text-neutral-900">{diningStats.booked}</p>
-                  </div>
-                  <div className="flex flex-col justify-between rounded-xl border border-neutral-200 bg-white px-3 py-3">
-                    <p className="text-xs text-neutral-600">Cancelled</p>
-                    <p className="text-xl font-semibold text-neutral-900">{diningStats.cancelled}</p>
-                  </div>
-                  <div className="flex flex-col justify-between rounded-xl border border-neutral-200 bg-white px-3 py-3">
-                    <p className="text-xs text-neutral-600">Bill done</p>
-                    <p className="text-xl font-semibold text-neutral-900">{diningStats.billDone}</p>
-                  </div>
-                </div>
               </CardContent>
             </Card>
           </div>

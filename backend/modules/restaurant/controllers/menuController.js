@@ -4,6 +4,13 @@ import { successResponse, errorResponse } from '../../../shared/utils/response.j
 import asyncHandler from '../../../shared/middleware/asyncHandler.js';
 import mongoose from 'mongoose';
 import { getCache, setCache, generateCacheKey, CACHE_TTL, invalidateCachePattern } from '../../../shared/utils/cache.js';
+import RestaurantCommission, { markupMenu } from '../../admin/models/RestaurantCommission.js';
+
+// Customer-facing menu response: raw menu (cached) + admin markup applied per request
+const withMarkup = async (restaurantMongoId, data) => ({
+  ...data,
+  menu: markupMenu(data.menu, await RestaurantCommission.getMarkupPercent(restaurantMongoId)),
+});
 
 // Get menu for a restaurant
 export const getMenu = asyncHandler(async (req, res) => {
@@ -732,12 +739,13 @@ export const getMenuByRestaurantId = async (req, res) => {
     const { id } = req.params;
 
     // Generate cache key
-    const cacheKey = generateCacheKey('menu', id);
+    // Cache holds the raw (restaurant-price) menu + restaurant _id; markup is applied on every response
+    const cacheKey = generateCacheKey('menu', id, 'raw');
 
     // Try to get from cache first
     const cached = await getCache(cacheKey);
-    if (cached) {
-      return successResponse(res, 200, 'Menu retrieved successfully (cached)', cached);
+    if (cached?.rid) {
+      return successResponse(res, 200, 'Menu retrieved successfully (cached)', await withMarkup(cached.rid, cached.data));
     }
     
     // Find restaurant by ID, slug, or restaurantId
@@ -871,10 +879,10 @@ export const getMenuByRestaurantId = async (req, res) => {
       },
     };
 
-    // Cache the response
-    await setCache(cacheKey, responseData, CACHE_TTL.MENU_ITEMS);
+    // Cache the raw response
+    await setCache(cacheKey, { rid: String(restaurant._id), data: responseData }, CACHE_TTL.MENU_ITEMS);
 
-    return successResponse(res, 200, 'Menu retrieved successfully', responseData);
+    return successResponse(res, 200, 'Menu retrieved successfully', await withMarkup(restaurant._id, responseData));
   } catch (error) {
     console.error('Error fetching menu by restaurant ID:', error);
     return errorResponse(res, 500, 'Failed to fetch menu');
@@ -1034,8 +1042,9 @@ export const getAddonsByRestaurantId = async (req, res) => {
       console.log(`[ADDONS] No approved addons found. Total addons: ${allAddons.length}`);
     }
 
+    const pct = await RestaurantCommission.getMarkupPercent(restaurant._id);
     return successResponse(res, 200, 'Add-ons retrieved successfully', {
-      addons: approvedAddons,
+      addons: markupMenu({ addons: approvedAddons.map((a) => (a.toObject ? a.toObject() : a)) }, pct).addons,
     });
   } catch (error) {
     console.error('Error fetching addons by restaurant ID:', error);
@@ -1183,9 +1192,11 @@ export const getBulkMenus = asyncHandler(async (req, res) => {
   }).select('restaurant restaurantId sections.name sections.items.name sections.items.price sections.items.originalPrice sections.items.discountPercent sections.items.image sections.items.category sections.items.approvalStatus sections.items.isAvailable sections.subsections.name sections.subsections.items.name sections.subsections.items.price sections.subsections.items.image sections.subsections.items.category sections.subsections.items.approvalStatus sections.subsections.items.isAvailable')
   .lean();
 
+  const pctMap = await RestaurantCommission.getMarkupPercentMap(menus.map((m) => m.restaurant));
+
   // Return limited data to keep response size manageable for bulk results
-  return successResponse(res, 200, 'Bulk menus retrieved successfully', { 
-    menus: menus.map(menu => ({
+  return successResponse(res, 200, 'Bulk menus retrieved successfully', {
+    menus: menus.map((m) => markupMenu(m, pctMap.get(String(m.restaurant)))).map(menu => ({
       restaurant: menu.restaurant,
       restaurantId: menu.restaurantId,
       sections: (menu.sections || []).map(section => ({

@@ -535,35 +535,6 @@ export const restaurantAPI = {
     });
   },
 
-  // Dining management (restaurant)
-  getDiningConfig: () => {
-    return apiClient.get("/restaurant/dining-config");
-  },
-  updateDiningConfig: (data) => {
-    return apiClient.patch("/restaurant/dining-config", data);
-  },
-  requestDiningEnable: () => {
-    return apiClient.post("/restaurant/dining-config/request-enable");
-  },
-  getDiningOffers: () => {
-    return apiClient.get("/restaurant/dining-offers");
-  },
-  createDiningOffer: (data) => {
-    return apiClient.post("/restaurant/dining-offers", data);
-  },
-  updateDiningOffer: (offerId, data) => {
-    return apiClient.patch(`/restaurant/dining-offers/${offerId}`, data);
-  },
-  deleteDiningOffer: (offerId) => {
-    return apiClient.delete(`/restaurant/dining-offers/${offerId}`);
-  },
-  getDiningMenu: () => {
-    return apiClient.get("/restaurant/dining-menu");
-  },
-  updateDiningMenuItem: (data) => {
-    return apiClient.patch("/restaurant/dining-menu/items", data);
-  },
-
   // Get orders
   getOrders: (params = {}) => {
     return apiClient.get(API_ENDPOINTS.RESTAURANT.ORDERS, { params });
@@ -1543,20 +1514,6 @@ export const adminAPI = {
     });
   },
 
-  // Update restaurant dining settings
-  updateRestaurantDiningSettings: (id, diningSettings) => {
-    return apiClient.put(`/admin/restaurants/${id}/dining-settings`, {
-      diningSettings,
-    });
-  },
-
-  // Update restaurant dining commission (%)
-  updateRestaurantDiningCommission: (id, diningCommissionPercentage) => {
-    return apiClient.patch(`/admin/restaurants/${id}/dining-commission`, {
-      diningCommissionPercentage,
-    });
-  },
-
   // Get restaurant menu (Admin)
   getRestaurantMenu: (id) => {
     return apiClient.get(
@@ -1585,35 +1542,6 @@ export const adminAPI = {
   // Delete a specific menu item's image (Admin)
   deleteMenuItemImage: (restaurantId, itemId) => {
     return apiClient.delete(`/admin/restaurants/${restaurantId}/menu/item/${itemId}/image`);
-  },
-
-  // Get dining categories
-  getDiningCategories: () => {
-    return apiClient.get("/admin/dining/categories");
-  },
-
-  // Dining coupons (admin)
-  getDiningCoupons: (params = {}) => {
-    return apiClient.get("/admin/dining-coupons", { params });
-  },
-  getDiningCouponById: (id) => {
-    return apiClient.get(`/admin/dining-coupons/${id}`);
-  },
-  createDiningCoupon: (payload) => {
-    return apiClient.post("/admin/dining-coupons", payload);
-  },
-  updateDiningCoupon: (id, payload) => {
-    return apiClient.put(`/admin/dining-coupons/${id}`, payload);
-  },
-  deleteDiningCoupon: (id) => {
-    return apiClient.delete(`/admin/dining-coupons/${id}`);
-  },
-  toggleDiningCouponStatus: (id) => {
-    return apiClient.patch(`/admin/dining-coupons/${id}/status`);
-  },
-  // Dining earnings (admin)
-  getDiningEarnings: (params = {}) => {
-    return apiClient.get("/admin/dining-earnings", { params });
   },
 
   // Get restaurant join requests
@@ -2783,130 +2711,6 @@ export const paymentAPI = {
   getStatus: (intentId) => {
     return apiClient.get(`/payment/status/${encodeURIComponent(intentId)}`);
   }
-};
-
-// Export dining API helper functions
-export const diningAPI = {
-  // Get dining restaurants (with optional filters)
-  getRestaurants: (params = {}) => {
-    return apiClient.get(API_ENDPOINTS.DINING.RESTAURANTS, { params });
-  },
-
-  // Get restaurant by slug
-  getRestaurantBySlug: (slug) => {
-    return apiClient.get(
-      API_ENDPOINTS.DINING.RESTAURANT_BY_SLUG.replace(":slug", slug),
-    );
-  },
-
-  // Get dining offers by restaurant slug
-  getRestaurantOffersBySlug: (slug) => {
-    return apiClient.get(
-      API_ENDPOINTS.DINING.RESTAURANT_OFFERS_BY_SLUG.replace(":slug", slug),
-    );
-  },
-
-  // Get dining reviews by restaurant slug
-  getRestaurantReviewsBySlug: (slug) => {
-    return apiClient.get(
-      API_ENDPOINTS.DINING.RESTAURANT_REVIEWS_BY_SLUG.replace(":slug", slug),
-    );
-  },
-
-  // Get dining categories
-  getCategories: () => {
-    return apiClient.get(API_ENDPOINTS.DINING.CATEGORIES);
-  },
-
-  // Get limelight features
-  getLimelight: () => {
-    return apiClient.get(API_ENDPOINTS.DINING.LIMELIGHT);
-  },
-
-  // Get bank offers
-  getBankOffers: () => {
-    return apiClient.get(API_ENDPOINTS.DINING.BANK_OFFERS);
-  },
-
-  // Get must tries
-  getMustTries: () => {
-    return apiClient.get(API_ENDPOINTS.DINING.MUST_TRIES);
-  },
-
-  // Get offer banners (used as limelight in Dining.jsx)
-  getOfferBanners: () => {
-    return apiClient.get(API_ENDPOINTS.DINING.OFFER_BANNERS);
-  },
-
-  // Get dining stories
-  getStories: () => {
-    return apiClient.get(API_ENDPOINTS.DINING.STORIES);
-  },
-  // Create a new table booking
-  createBooking: (bookingData) => {
-    return apiClient.post(API_ENDPOINTS.DINING.BOOKING_CREATE, bookingData);
-  },
-  // Get current user's bookings
-  getBookings: () => {
-    return apiClient.get(API_ENDPOINTS.DINING.BOOKING_MY);
-  },
-  // Get bookings for a specific restaurant (for owners)
-  getRestaurantBookings: (restaurantId) => {
-    return apiClient.get(
-      API_ENDPOINTS.DINING.BOOKING_RESTAURANT.replace(
-        ":restaurantId",
-        restaurantId,
-      ),
-    );
-  },
-  // Update booking status
-  updateBookingStatus: (bookingId, status) => {
-    return apiClient.patch(
-      API_ENDPOINTS.DINING.BOOKING_STATUS.replace(":bookingId", bookingId),
-      { status },
-    );
-  },
-  // Update booking status (for restaurant owners)
-  updateBookingStatusRestaurant: (bookingId, status) => {
-    return apiClient.patch(
-      API_ENDPOINTS.DINING.BOOKING_STATUS_RESTAURANT.replace(
-        ":bookingId",
-        bookingId,
-      ),
-      { status },
-    );
-  },
-  // Send bill (restaurant)
-  sendBill: (bookingId, data) => {
-    return apiClient.post(
-      API_ENDPOINTS.DINING.BOOKING_SEND_BILL.replace(":bookingId", bookingId),
-      data,
-    );
-  },
-  // Apply coupon (user)
-  applyCoupon: (bookingId, code) => {
-    return apiClient.post(
-      API_ENDPOINTS.DINING.BOOKING_APPLY_COUPON.replace(":bookingId", bookingId),
-      { code },
-    );
-  },
-  // Create dining payment order (Razorpay)
-  createDiningPaymentOrder: (bookingId) => {
-    return apiClient.post(
-      API_ENDPOINTS.DINING.BOOKING_CREATE_PAYMENT.replace(":bookingId", bookingId),
-    );
-  },
-  // Verify dining payment
-  verifyDiningPayment: (bookingId, payload) => {
-    return apiClient.post(
-      API_ENDPOINTS.DINING.BOOKING_VERIFY_PAYMENT.replace(":bookingId", bookingId),
-      payload,
-    );
-  },
-  // Create review
-  createReview: (reviewData) => {
-    return apiClient.post(API_ENDPOINTS.DINING.REVIEW_CREATE, reviewData);
-  },
 };
 
 // Export hero banner API helper functions

@@ -8,6 +8,11 @@ import { handleAuthFcmToken } from '../../fcm/services/notificationTriggers.js';
 import winston from 'winston';
 import { normalizeDeliveryProfileImages } from '../utils/profileImageNormalize.js';
 
+// Mobile app (abhikarodelivery) cannot rely on httpOnly cookies, so it gets the refresh token
+// in the body and sends it back as x-refresh-token. Web never sends this header, so its
+// cookie-only flow is unchanged.
+const isMobileClient = (req) => String(req.get('x-client-platform') || '').toLowerCase() === 'mobile';
+
 const logger = winston.createLogger({
   level: 'info',
   format: winston.format.json(),
@@ -368,6 +373,7 @@ export const verifyOTP = asyncHandler(async (req, res) => {
     // Return access token and delivery boy info
     return successResponse(res, 200, 'Authentication successful', {
       accessToken: tokens.accessToken,
+      ...(isMobileClient(req) && { refreshToken: tokens.refreshToken }),
       user: {
         id: delivery._id,
         deliveryId: delivery.deliveryId,

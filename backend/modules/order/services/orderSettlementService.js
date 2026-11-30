@@ -22,6 +22,13 @@ export const calculateOrderSettlement = async (orderId) => {
       throw new Error("Order not found");
     }
 
+    // Money already moved: recalculating would reset escrow/earning statuses to "pending" and let
+    // releaseEscrow pay out a second time. A finished settlement is final.
+    const existing = await OrderSettlement.findOne({ orderId });
+    if (existing && (existing.settlementStatus === "completed" || existing.escrowStatus === "released")) {
+      return existing;
+    }
+
     // Get fee settings (with caching)
     const feeSettingsCacheKey = generateCacheKey('feeSettings', 'active');
     let feeSettings = await getCache(feeSettingsCacheKey);
@@ -142,8 +149,9 @@ export const calculateOrderSettlement = async (orderId) => {
         restaurantEarning.netEarning = restNet;
         restaurantEarning.commission =
           Math.round((foodPrice - restNet) * 100) / 100;
+        // Markup % on the restaurant price (same meaning as direct orders), e.g. 60 on 200 = 30%.
         restaurantEarning.commissionPercentage =
-          order.commissionPercentages?.restaurant || 0;
+          restNet > 0 ? Math.round((restaurantEarning.commission / restNet) * 10000) / 100 : 0;
 
         // Hotel Earning (if QR)
         if (hotel > 0) {
@@ -220,40 +228,13 @@ export const calculateOrderSettlement = async (orderId) => {
           }
         }
 
-        // Fetch restaurant specific commission if available
-        let restaurantCommission = null;
-        try {
-          restaurantCommission = await RestaurantCommission.findOne({
-            restaurant: restaurant._id,
-            status: true
-          });
-        } catch (rCommError) {
-          console.error("Failed to fetch restaurant commission during settlement calculation:", rCommError);
-        }
-
-        let hotelShare = 0;
-        let adminShare = 0;
-        let restaurantShare = 0;
-        let restaurantCommissionPct = 0;
-        let restaurantCommissionAmount = 0;
-
-        if (restaurantCommission) {
-          const calculation = restaurantCommission.calculateCommission(foodPrice);
-          restaurantCommissionAmount = calculation.commission;
-          restaurantCommissionPct = restaurantCommission.defaultCommission.type === 'percentage'
-            ? restaurantCommission.defaultCommission.value
-            : (restaurantCommissionAmount / foodPrice) * 100;
-
-          hotelShare = Math.round(foodPrice * (hotelPct / 100) * 100) / 100;
-          adminShare = Math.round(Math.max(0, restaurantCommissionAmount - hotelShare) * 100) / 100;
-          restaurantShare = Math.round((foodPrice - restaurantCommissionAmount) * 100) / 100;
-        } else {
-          hotelShare = Math.round(foodPrice * (hotelPct / 100) * 100) / 100;
-          adminShare = Math.round(foodPrice * (adminPct / 100) * 100) / 100;
-          restaurantShare = Math.round((foodPrice - hotelShare - adminShare) * 100) / 100;
-          restaurantCommissionAmount = Math.round((foodPrice - restaurantShare) * 100) / 100;
-          restaurantCommissionPct = Math.round((100 - hotelPct - adminPct) * 100) / 100;
-        }
+        // Markup model: restaurant keeps its price; hotel share comes out of the admin markup
+        const calculation = await RestaurantCommission.calculateCommissionForOrder(restaurant._id, foodPrice);
+        const restaurantCommissionAmount = calculation.commission;
+        const restaurantCommissionPct = calculation.value;
+        const hotelShare = Math.round(foodPrice * (hotelPct / 100) * 100) / 100;
+        const adminShare = Math.round(Math.max(0, restaurantCommissionAmount - hotelShare) * 100) / 100;
+        const restaurantShare = Math.round((foodPrice - restaurantCommissionAmount) * 100) / 100;
 
         restaurantEarning.netEarning = restaurantShare;
         restaurantEarning.commission = restaurantCommissionAmount;
@@ -344,14 +325,12 @@ export const calculateOrderSettlement = async (orderId) => {
     const adminDeliveryFee = Math.round(userPayment.deliveryFee * 100) / 100;
     const adminGST = Math.round(userPayment.gst * 100) / 100;
 
-    // Admin total: Total collected from user minus restaurant earning, delivery partner earning, and hotel earning
+    // Admin total = what the user paid minus restaurant (and hotel) earning. The rider's per-order
+    // earning is paid separately into the rider wallet and is NOT deducted from admin's share.
     const hotelAmount = Number(hotelEarning?.commission || 0);
     const adminTotal = Math.max(
       0,
-      Math.round(
-        (userPayment.total - restaurantEarning.netEarning - deliveryPartnerEarning.totalEarning - hotelAmount) *
-          100
-      ) / 100
+      Math.round((userPayment.total - restaurantEarning.netEarning - hotelAmount) * 100) / 100
     );
 
     // Determine if this is a QR order

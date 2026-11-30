@@ -1,12 +1,10 @@
 import { successResponse, errorResponse } from '../../../shared/utils/response.js';
 import { uploadToCloudinary } from '../../../shared/utils/cloudinaryService.js';
-import { initializeCloudinary } from '../../../config/cloudinary.js';
 
 export const uploadSingleMedia = async (req, res) => {
   try {
     // Initialize Cloudinary if not already initialized
     if (process.env.USE_LOCAL_STORAGE !== 'true') {
-      await initializeCloudinary();
     }
 
     if (!req.file) {
@@ -77,7 +75,6 @@ export const uploadBase64Media = async (req, res) => {
   try {
     // Initialize Cloudinary if not already initialized
     if (process.env.USE_LOCAL_STORAGE !== 'true') {
-      await initializeCloudinary();
     }
 
     const { base64, mimeType, fileName, folder } = req.body;

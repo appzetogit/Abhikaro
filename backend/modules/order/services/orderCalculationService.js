@@ -2,6 +2,7 @@ import Restaurant from '../../restaurant/models/Restaurant.js';
 import Offer from '../../restaurant/models/Offer.js';
 import FeeSettings from '../../admin/models/FeeSettings.js';
 import AdminPromoCode from '../../admin/models/AdminPromoCode.js';
+import RestaurantCommission, { applyMarkup } from '../../admin/models/RestaurantCommission.js';
 import mongoose from 'mongoose';
 import etaCalculationService from './etaCalculationService.js';
 import { getCache, setCache, generateCacheKey, CACHE_TTL } from '../../../shared/utils/cache.js';
@@ -364,7 +365,10 @@ export const calculateOrderPricing = async ({
                   const itemInCart = items.find(item => item.itemId === couponItem.itemId);
                   if (itemInCart) {
                     const itemQuantity = itemInCart.quantity || 1;
-                    const discountPerItem = couponItem.originalPrice - couponItem.discountedPrice;
+                    // Offer prices are stored at restaurant price; customer sees them marked up
+                    const pct = await RestaurantCommission.getMarkupPercent(restaurantObjectId);
+                    const discountPerItem =
+                      applyMarkup(couponItem.originalPrice, pct) - applyMarkup(couponItem.discountedPrice, pct);
                     discount = Math.round(discountPerItem * itemQuantity);
                     const itemSubtotal = (itemInCart.price || 0) * itemQuantity;
                     discount = Math.min(discount, itemSubtotal);

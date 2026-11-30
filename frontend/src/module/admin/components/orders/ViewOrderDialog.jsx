@@ -907,7 +907,7 @@ export default function ViewOrderDialog({ isOpen, onOpenChange, order: orderProp
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-slate-600">
-                    Delivery boy {deliveryDistanceVal > 0 ? (
+                    Delivery boy <span className="text-xs text-slate-400">(paid separately)</span> {deliveryDistanceVal > 0 ? (
                       <span className="text-xs font-semibold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded ml-1">
                         ({deliveryDistanceVal.toFixed(2)} km)
                       </span>

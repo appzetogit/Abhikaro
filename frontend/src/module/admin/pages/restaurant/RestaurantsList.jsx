@@ -43,6 +43,10 @@ export default function RestaurantsList() {
   const [mailSubject, setMailSubject] = useState("")
   const [mailMessage, setMailMessage] = useState("")
   const [sendingMail, setSendingMail] = useState(false)
+  // Admin commission (markup on top of restaurant price), keyed by restaurant _id
+  const [commissions, setCommissions] = useState({})
+  const [commissionDialog, setCommissionDialog] = useState(null) // { restaurant, value }
+  const [savingCommission, setSavingCommission] = useState(false)
 
   // Reviews Modal states
   const [reviewsModalOpen, setReviewsModalOpen] = useState(false)
@@ -238,7 +242,52 @@ export default function RestaurantsList() {
     }
     
     fetchRestaurants()
+    fetchCommissions()
   }, [])
+
+  const fetchCommissions = async () => {
+    try {
+      const res = await adminAPI.getRestaurantCommissions({ limit: 1000 })
+      const list = res?.data?.data?.commissions || []
+      setCommissions(Object.fromEntries(list.map((c) => [String(c.restaurant?._id || c.restaurant), c])))
+    } catch (err) {
+      console.error("Error fetching commissions:", err)
+    }
+  }
+
+  // Same rule as backend markupPercentOf: none saved → 30% default, switched off → 0%
+  const getCommissionPercent = (restaurant) => {
+    const c = commissions[String(restaurant._id || restaurant.id)]
+    if (!c) return { value: 30, isDefault: true }
+    if (c.status === false) return { value: 0, isDefault: false }
+    return { value: Number(c.defaultCommission?.value) || 0, isDefault: false }
+  }
+
+  const handleSaveCommission = async () => {
+    const value = parseFloat(commissionDialog?.value)
+    if (!Number.isFinite(value) || value < 0 || value > 100) {
+      toast.error("Commission must be between 0 and 100%")
+      return
+    }
+    const restaurantId = String(commissionDialog.restaurant._id || commissionDialog.restaurant.id)
+    const existing = commissions[restaurantId]
+    const payload = { defaultCommission: { type: "percentage", value }, status: true }
+    try {
+      setSavingCommission(true)
+      if (existing) {
+        await adminAPI.updateRestaurantCommission(existing._id, payload)
+      } else {
+        await adminAPI.createRestaurantCommission({ restaurantId, ...payload })
+      }
+      await fetchCommissions()
+      toast.success(`Commission set to ${value}% for ${commissionDialog.restaurant.name}`)
+      setCommissionDialog(null)
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to save commission")
+    } finally {
+      setSavingCommission(false)
+    }
+  }
   const [filters, setFilters] = useState({
     all: "All",
     businessModel: "",
@@ -1241,6 +1290,9 @@ export default function RestaurantsList() {
                     <th className="px-6 py-4 text-left text-[10px] font-bold text-slate-700 uppercase tracking-wider">
                       <span>Cuisine</span>
                     </th>
+                    <th className="px-6 py-4 text-left text-[10px] font-bold text-slate-700 uppercase tracking-wider">
+                      <span>Commission</span>
+                    </th>
                     <th
                       className="px-6 py-4 text-left text-[10px] font-bold text-slate-700 uppercase tracking-wider cursor-pointer hover:bg-slate-100 rounded"
                       onClick={() => { setSortBy("status"); setSortOrder(sortBy === "status" && sortOrder === "asc" ? "desc" : "asc") }}
@@ -1256,7 +1308,7 @@ export default function RestaurantsList() {
                 <tbody className="bg-white divide-y divide-slate-100">
                   {filteredRestaurants.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-6 py-20 text-center">
+                      <td colSpan={8} className="px-6 py-20 text-center">
                         <div className="flex flex-col items-center justify-center">
                           <p className="text-lg font-semibold text-slate-700 mb-1">No Data Found</p>
                           <p className="text-sm text-slate-500">No restaurants match your search</p>
@@ -1352,6 +1404,23 @@ export default function RestaurantsList() {
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
                           <span className="text-sm text-slate-700">{restaurant.cuisine}</span>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          {(() => {
+                            const { value, isDefault } = getCommissionPercent(restaurant)
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => setCommissionDialog({ restaurant, value: String(value) })}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-blue-200 bg-blue-50 text-sm font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
+                                title="Set admin commission"
+                              >
+                                {value}%
+                                {isDefault && <span className="text-[10px] font-medium text-slate-500">default</span>}
+                                <Edit className="w-3 h-3" />
+                              </button>
+                            )
+                          })()}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
                           <button
@@ -2463,6 +2532,48 @@ export default function RestaurantsList() {
       )}
 
       {/* Send Mail Modal */}
+      {/* Set Commission Dialog */}
+      <Dialog open={!!commissionDialog} onOpenChange={(open) => !open && setCommissionDialog(null)}>
+        <DialogContent className="w-[92vw] max-w-md p-4 sm:p-6">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold text-slate-900">Set Commission</DialogTitle>
+            <DialogDescription className="text-xs md:text-sm text-slate-600">
+              {commissionDialog?.restaurant?.name}
+            </DialogDescription>
+          </DialogHeader>
+          {commissionDialog && (() => {
+            const pct = parseFloat(commissionDialog.value) || 0
+            return (
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1.5">Admin commission (%)</label>
+                  <Input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.1"
+                    value={commissionDialog.value}
+                    onChange={(e) => setCommissionDialog((d) => ({ ...d, value: e.target.value }))}
+                    placeholder="e.g. 20"
+                  />
+                </div>
+                <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-600 space-y-1">
+                  <p>Added on top of the restaurant's price. Example for a ₹100 item:</p>
+                  <p>Restaurant earns <span className="font-semibold text-slate-900">₹100</span> · Customer sees <span className="font-semibold text-slate-900">₹{Math.round(100 * (1 + pct / 100))}</span> · Admin earns <span className="font-semibold text-slate-900">₹{Math.round(100 * (1 + pct / 100)) - 100}</span> + GST/platform fee</p>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button variant="outline" onClick={() => setCommissionDialog(null)} disabled={savingCommission}>Cancel</Button>
+                  <Button onClick={handleSaveCommission} disabled={savingCommission} className="bg-blue-600 hover:bg-blue-700 text-white">
+                    {savingCommission && <Loader2 className="w-4 h-4 animate-spin mr-2" />}
+                    Save
+                  </Button>
+                </div>
+              </div>
+            )
+          })()}
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={sendMailOpen} onOpenChange={(open) => !open && closeSendMail()}>
         <DialogContent className="w-[92vw] max-w-lg p-4 sm:p-6">
           <DialogHeader>

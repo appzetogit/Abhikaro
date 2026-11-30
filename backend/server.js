@@ -15,7 +15,10 @@ process.env.REDIS_ENABLED = 'false';
 
 import express from 'express';
 import path from 'path';
+import fs from 'fs';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
+import { resolveUploadPath, fixLocalUploadUrls } from './shared/utils/cloudinaryService.js';
 import helmet from 'helmet';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
@@ -373,7 +376,6 @@ deliveryNamespace.on('connection', (socket) => {
 app.set('io', io);
 
 // Connect to databases
-import { initializeCloudinary } from './config/cloudinary.js';
 import { initializeFirebaseRealtime } from './config/firebaseRealtime.js';
 
 // Connect to databases
@@ -393,8 +395,6 @@ connectDB().then(async () => {
     console.error('💡 Make sure Firebase credentials are set in Admin Panel → System → Environment Variables');
   }
   
-  // Initialize Cloudinary after DB connection
-  initializeCloudinary().catch(err => console.error('Failed to initialize Cloudinary:', err));
 });
 
 // Redis connection is optional - only connects if REDIS_ENABLED=true
@@ -504,6 +504,29 @@ app.use('/uploads', (req, res, next) => {
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
   }
 }));
+
+// Local dev only (UPLOADS_SYNC_ORIGIN set): an /uploads file missing on this disk is fetched
+// from the server once, cached to disk, then served by express.static above next time.
+if (process.env.UPLOADS_SYNC_ORIGIN) {
+  const syncOrigin = process.env.UPLOADS_SYNC_ORIGIN.replace(/\/+$/, '');
+  app.get('/uploads/*', async (req, res, next) => {
+    const abs = resolveUploadPath(req.path);
+    if (!abs) return next();
+    try {
+      const r = await fetch(`${syncOrigin}${req.path}`, { signal: AbortSignal.timeout(15000) });
+      if (!r.ok) return next();
+      const buf = Buffer.from(await r.arrayBuffer());
+      await fs.promises.mkdir(path.dirname(abs), { recursive: true });
+      await fs.promises.writeFile(abs, buf);
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.type(r.headers.get('content-type') || path.extname(abs)).send(buf);
+    } catch (err) {
+      console.warn(`⚠️  Upload pull failed for ${req.path}:`, err.message);
+      next();
+    }
+  });
+}
 
 app.use(express.static(path.join(__dirname, 'public'), {
   setHeaders: (res) => {
@@ -648,7 +671,9 @@ app.use(performanceMonitor);
 
 // Request timeout middleware (30 seconds)
 app.use((req, res, next) => {
-  req.setTimeout(30000, () => {
+  // res (not req): Node only fires req 'timeout' while the body is still uploading, so with req the
+  // socket was silently destroyed after 30s → browser saw ERR_EMPTY_RESPONSE instead of this 408.
+  res.setTimeout(30000, () => {
     if (!res.headersSent) {
       res.status(408).json({
         success: false,
@@ -663,6 +688,30 @@ app.use((req, res, next) => {
 // IMPORTANT: Razorpay webhook requires the raw request body for signature verification.
 // It MUST be registered BEFORE express.json()/urlencoded(), otherwise the body is consumed
 // and signature verification will fail intermittently (leading to "payment success but order missing").
+// Receives uploads pushed from a local dev backend (see pushUploadToSyncOrigin). Needs UPLOADS_SYNC_SECRET.
+app.post('/api/uploads-sync', express.raw({ type: '*/*', limit: '50mb' }), async (req, res) => {
+  const secret = process.env.UPLOADS_SYNC_SECRET || '';
+  const given = String(req.headers['x-sync-secret'] || '');
+  if (!secret || given.length !== secret.length ||
+      !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(secret))) {
+    return res.status(403).json({ success: false, message: 'Forbidden' });
+  }
+  const rel = String(req.query.path || '');
+  const abs = rel.startsWith('/uploads/') ? resolveUploadPath(rel) : null;
+  if (!abs || !Buffer.isBuffer(req.body) || !req.body.length) {
+    return res.status(400).json({ success: false, message: 'Invalid path or body' });
+  }
+  try {
+    if (fs.existsSync(abs)) return res.json({ success: true, skipped: true });
+    await fs.promises.mkdir(path.dirname(abs), { recursive: true });
+    await fs.promises.writeFile(abs, req.body);
+    res.json({ success: true });
+  } catch (err) {
+    console.error('❌ uploads-sync write failed:', err.message);
+    res.status(500).json({ success: false, message: 'Write failed' });
+  }
+});
+
 app.use('/api/payment/razorpay/webhook', express.raw({ type: '*/*' }));
 // Preserve the exact raw bytes for downstream handlers (some middleware may touch req.body).
 app.use('/api/payment/razorpay/webhook', (req, _res, next) => {
@@ -680,6 +729,11 @@ app.use((req, res, next) => {
 app.use((req, res, next) => {
   if (req.originalUrl?.startsWith('/api/payment/razorpay/webhook')) return next();
   return urlencodedParser(req, res, next);
+});
+// Never store http://localhost:5001/uploads/... (from local dev) in the shared DB.
+app.use((req, _res, next) => {
+  if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) fixLocalUploadUrls(req.body);
+  next();
 });
 app.use(cookieParser());
 
