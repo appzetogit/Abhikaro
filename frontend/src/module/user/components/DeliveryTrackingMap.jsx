@@ -5,7 +5,7 @@ import bikeLogo from '@/assets/bikelogo.png';
 import restaurantIcon from '@/assets/restauranticon.png';
 import homeIcon from '@/assets/homeicon.png';
 import { RouteBasedAnimationController, updateMarkerIconRotation } from '@/module/user/utils/routeBasedAnimation';
-import { extractPolylineFromDirections, findNearestPointOnPolyline } from '@/module/user/utils/liveTrackingPolyline';
+import { extractPolylineFromDirections, planRouteUpdate } from '@/module/user/utils/liveTrackingPolyline';
 import { calculateBearingFromLocations } from '@/module/user/utils/bearingCalculation';
 import { snapToPolyline, detectOffRoute, PolylineAnimationController } from '@/module/user/utils/enhancedMapMatching';
 import { StrictPolylineController, calculateProgressOnPolyline, getPointOnPolylineByProgress, calculateBearingAtProgress } from '@/module/user/utils/strictPolylineTracking';
@@ -47,7 +47,6 @@ const DeliveryTrackingMap = ({
   const mapInstance = useRef(null);
   const socketRef = useRef(null);
   const directionsServiceRef = useRef(null);
-  const directionsRendererRef = useRef(null);
   const isMapLoadedRef = useRef(false);
   const mapLoadTimeoutRef = useRef(null);
   const symbolicArcRef = useRef(null);
@@ -67,7 +66,6 @@ const DeliveryTrackingMap = ({
   const lastSnappedPositionRef = useRef(null);
   const lastProgressRef = useRef(0);
   const isReRoutingRef = useRef(false);
-  const lastRouteUpdateRef = useRef(null);
   const userHasInteractedRef = useRef(false);
   const hasLivePushRef = useRef(false);
   const orderRef = useRef(order);
@@ -75,9 +73,8 @@ const DeliveryTrackingMap = ({
   const socketCandidateIdxRef = useRef(0);
   const isProgrammaticChangeRef = useRef(false);
   const mapInitializedRef = useRef(false);
-  const directionsCacheRef = useRef(new Map());
-  const lastRouteRequestRef = useRef({ start: null, end: null, timestamp: 0 });
-  const lastDirectionsRef = useRef(null);
+  // leg: destination the drawn route goes to; pending/at: last Directions request; arc: drawn dashed arc
+  const routeLegRef = useRef({ leg: null, pending: null, at: 0, arc: null });
   const isMountedRef = useRef(true);
 
   const [isMapLoaded, setIsMapLoaded] = useState(false);
@@ -407,253 +404,60 @@ const DeliveryTrackingMap = ({
     );
   }, [order?.deliveryState?.currentPhase, order?.deliveryState?.status, order?.status]);
 
-  // Draw route using Google Maps Directions API with live updates
-  // OPTIMIZED: Added caching to reduce API calls
-  const drawRoute = useCallback(async (start, end) => {
-    if (!mapInstance.current || !directionsServiceRef.current || !directionsRendererRef.current) return;
+  // One Directions call (billed) per request; the route effect decides when to ask.
+  // Draws our own Polyline so the part behind the rider can be trimmed locally.
+  const drawRoute = useCallback((start, end, legKey) => {
+    if (!mapInstance.current || !directionsServiceRef.current) return;
+    const s = { lat: Number(start.lat), lng: Number(start.lng) };
+    const e = { lat: Number(end.lat), lng: Number(end.lng) };
+    if ([s.lat, s.lng, e.lat, e.lng].some(Number.isNaN) || (s.lat === e.lat && s.lng === e.lng)) return;
 
-    // Validate coordinates before making API call
-    if (!start || !end) {
-      return;
-    }
+    directionsServiceRef.current.route(
+      { origin: s, destination: e, travelMode: window.google.maps.TravelMode.DRIVING },
+      (result, status) => {
+        if (status !== 'OK' || !result?.routes?.[0]) {
+          if (status !== 'UNKNOWN_ERROR') console.warn('Directions request failed:', status);
+          return;
+        }
+        // Order moved to another leg while this was in flight
+        if (!isMountedRef.current || !mapInstance.current || routeLegRef.current.pending !== legKey) return;
 
-    const startLat = Number(start.lat);
-    const startLng = Number(start.lng);
-    const endLat = Number(end.lat);
-    const endLng = Number(end.lng);
+        // Detailed step path follows the roads (overview_path cuts corners)
+        let pts = (result.routes[0].legs || [])
+          .flatMap((l) => (l.steps || []).flatMap((st) => st.path || []))
+          .map((p) => ({ lat: p.lat(), lng: p.lng() }));
+        if (pts.length < 2) pts = extractPolylineFromDirections(result);
+        if (!pts || pts.length < 2) return;
 
-    // Check if coordinates are valid numbers
-    if (isNaN(startLat) || isNaN(startLng) || isNaN(endLat) || isNaN(endLng)) {
-      return;
-    }
-
-    // Check if coordinates are within valid range
-    if (startLat < -90 || startLat > 90 || endLat < -90 || endLat > 90 ||
-      startLng < -180 || startLng > 180 || endLng < -180 || endLng > 180) {
-      return;
-    }
-
-    // Check if start and end are the same (will cause API error)
-    if (startLat === endLat && startLng === endLng) {
-      return;
-    }
-
-    // Check global cache first
-    try {
-      const cacheModule = await import('@/lib/utils/googleMapsApiCache.js').catch(err => {
-        return null;
-      });
-
-      if (cacheModule) {
-        const { getCached, shouldMakeApiCall } = cacheModule;
-        const cachedResult = getCached('directions', start, end);
-
-        if (cachedResult) {
-          if (lastDirectionsRef.current !== cachedResult) {
-            directionsRendererRef.current.setOptions({ preserveViewport: true });
-            directionsRendererRef.current.setDirections(cachedResult);
-            lastDirectionsRef.current = cachedResult;
-          }
-
-          // Also update local cache
-          const roundCoord = (coord) => Math.round(coord * 10000) / 10000;
-          const cacheKey = `${roundCoord(startLat)},${roundCoord(startLng)}|${roundCoord(endLat)},${roundCoord(endLng)}`;
-          directionsCacheRef.current.set(cacheKey, {
-            result: cachedResult,
-            timestamp: Date.now()
+        routeLegRef.current.leg = legKey;
+        routePolylinePointsRef.current = pts;
+        if (routePolylineRef.current) routePolylineRef.current.setPath(pts);
+        else {
+          routePolylineRef.current = new window.google.maps.Polyline({
+            path: pts,
+            map: mapInstance.current,
+            strokeColor: '#ef4444',
+            strokeWeight: 4,
+            strokeOpacity: 0.8,
+            zIndex: 60
           });
-
-          // Extract polyline and update animation
-          const polylinePoints = extractPolylineFromDirections(cachedResult);
-          if (polylinePoints && polylinePoints.length > 0) {
-            routePolylinePointsRef.current = polylinePoints;
-            if (bikeMarkerRef.current && !animationControllerRef.current) {
-              animationControllerRef.current = new RouteBasedAnimationController(
-                bikeMarkerRef.current,
-                polylinePoints
-              );
-            }
-          }
-
-          if (cachedResult.routes && cachedResult.routes[0] && cachedResult.routes[0].overview_path) {
-            if (routePolylineRef.current) {
-              routePolylineRef.current.setMap(null);
-              routePolylineRef.current = null;
-            }
-          }
-          return;
         }
 
-        // Check rate limit
-        if (!shouldMakeApiCall('directions')) {
-          console.warn('⚠️ Directions API rate limit reached, using local cache if available');
-          // Try local cache as fallback
-          const roundCoord = (coord) => Math.round(coord * 10000) / 10000;
-          const cacheKey = `${roundCoord(startLat)},${roundCoord(startLng)}|${roundCoord(endLat)},${roundCoord(endLng)}`;
-          const cached = directionsCacheRef.current.get(cacheKey);
-          const now = Date.now();
-          if (cached && (now - cached.timestamp) < 300000) {
-            console.log('✅ Using local cached route as fallback');
-            if (cached.result && lastDirectionsRef.current !== cached.result) {
-              directionsRendererRef.current.setOptions({ preserveViewport: true });
-              directionsRendererRef.current.setDirections(cached.result);
-              lastDirectionsRef.current = cached.result;
-            }
-          }
-          return;
-        }
-      }
-    } catch (error) {
-      console.warn('Cache utility not available, using local cache:', error);
-    }
-
-    // Round coordinates to 4 decimal places (~11 meters) for cache key
-    const roundCoord = (coord) => Math.round(coord * 10000) / 10000;
-    const cacheKey = `${roundCoord(startLat)},${roundCoord(startLng)}|${roundCoord(endLat)},${roundCoord(endLng)}`;
-
-    // Check local cache (cache valid for 5 minutes)
-    const cached = directionsCacheRef.current.get(cacheKey);
-    const now = Date.now();
-    if (cached && (now - cached.timestamp) < 300000) { // 5 minutes cache
-      console.log('✅ Using local cached route');
-      // Use cached result
-      if (cached.result && cached.result.routes && cached.result.routes[0]) {
-        directionsRendererRef.current.setOptions({ preserveViewport: true });
-        directionsRendererRef.current.setDirections(cached.result);
-
-        const polylinePoints = extractPolylineFromDirections(cached.result);
-        if (polylinePoints && polylinePoints.length > 0) {
-          routePolylinePointsRef.current = polylinePoints;
-
-          // Initialize STRICT polyline controller (marker always on polyline center)
-          if (bikeMarkerRef.current) {
+        // Keep the bike snapped to the new route
+        if (bikeMarkerRef.current) {
+          if (strictPolylineControllerRef.current) strictPolylineControllerRef.current.updatePolyline(pts);
+          else {
             strictPolylineControllerRef.current = new StrictPolylineController(
               bikeMarkerRef.current,
-              polylinePoints,
-              (bearing) => {
-                updateMarkerIconRotation(bikeMarkerRef.current, bearing);
-              }
+              pts,
+              (bearing) => stableRotateBike(bearing)
             );
-
-            lastProgressRef.current = 0;
-
-            if (!animationControllerRef.current) {
-              animationControllerRef.current = new RouteBasedAnimationController(
-                bikeMarkerRef.current,
-                polylinePoints
-              );
-            }
-
-            console.log('✅ Strict polyline controller initialized from cache');
           }
-        }
-
-        if (cached.result.routes && cached.result.routes[0] && cached.result.routes[0].overview_path) {
-          if (routePolylineRef.current) {
-            routePolylineRef.current.setMap(null);
-            routePolylineRef.current = null;
-          }
+          lastProgressRef.current = 0;
         }
       }
-      return;
-    }
-
-    // Throttle: Don't make API call if same route was requested within last 2 seconds
-    const lastRequest = lastRouteRequestRef.current;
-    if (lastRequest.start && lastRequest.end &&
-      Math.abs(lastRequest.start.lat - startLat) < 0.0001 &&
-      Math.abs(lastRequest.start.lng - startLng) < 0.0001 &&
-      Math.abs(lastRequest.end.lat - endLat) < 0.0001 &&
-      Math.abs(lastRequest.end.lng - endLng) < 0.0001 &&
-      (now - lastRequest.timestamp) < 2000) {
-      console.log('⏭️ Skipping duplicate route request (throttled)');
-      return;
-    }
-
-    lastRouteRequestRef.current = {
-      start: { lat: startLat, lng: startLng },
-      end: { lat: endLat, lng: endLng },
-      timestamp: now
-    };
-
-    try {
-      directionsServiceRef.current.route({
-        origin: { lat: startLat, lng: startLng },
-        destination: { lat: endLat, lng: endLng },
-        travelMode: window.google.maps.TravelMode.DRIVING
-      }, async (result, status) => {
-        if (status === 'OK' && result) {
-          // Cache the result in local cache
-          directionsCacheRef.current.set(cacheKey, {
-            result: result,
-            timestamp: Date.now()
-          });
-
-          // Also cache in global cache
-          try {
-            const cacheModule = await import('@/lib/utils/googleMapsApiCache.js').catch(() => null);
-            if (cacheModule) {
-              const { setCached } = cacheModule;
-              setCached('directions', result, start, end);
-            }
-          } catch (error) {
-            console.warn('Failed to cache in global cache:', error);
-          }
-
-          // Clean old cache entries (older than 10 minutes)
-          const tenMinutesAgo = Date.now() - 600000;
-          for (const [key, value] of directionsCacheRef.current.entries()) {
-            if (value.timestamp < tenMinutesAgo) {
-              directionsCacheRef.current.delete(key);
-            }
-          }
-
-          // Ensure viewport doesn't change when route is set
-          directionsRendererRef.current.setOptions({ preserveViewport: true });
-          directionsRendererRef.current.setDirections(result);
-          lastDirectionsRef.current = result;
-
-          // Extract polyline points for route-based animation (abhikaro style)
-          const polylinePoints = extractPolylineFromDirections(result);
-          if (polylinePoints && polylinePoints.length > 0) {
-            routePolylinePointsRef.current = polylinePoints;
-            console.log('✅ Extracted', polylinePoints.length, 'polyline points for route-based animation');
-
-            // Initialize or update STRICT polyline controller (marker always on polyline center)
-            if (bikeMarkerRef.current) {
-              if (strictPolylineControllerRef.current) {
-                strictPolylineControllerRef.current.updatePolyline(polylinePoints);
-              } else {
-                strictPolylineControllerRef.current = new StrictPolylineController(
-                  bikeMarkerRef.current,
-                  polylinePoints,
-                  (bearing) => stableRotateBike(bearing)
-                );
-              }
-
-              // Reset progress when route changes significantly
-              lastProgressRef.current = 0;
-              console.log('✅ Strict polyline controller updated/initialized');
-            }
-          }
-
-          // Clear existing custom polyline if any
-          if (routePolylineRef.current) {
-            routePolylineRef.current.setMap(null);
-            routePolylineRef.current = null;
-          }
-
-        } else {
-          // Silently handle errors - don't log UNKNOWN_ERROR as it's often a temporary API issue
-          if (status !== 'UNKNOWN_ERROR') {
-            console.warn('Directions request failed:', status);
-          }
-        }
-      });
-    } catch (error) {
-      console.warn('Error calling Directions API:', error);
-    }
-  }, []);
+    );
+  }, [stableRotateBike]);
 
   // Draw symbolic black dashed arc (used for early phases or symbolic connections)
   const drawSymbolicArc = useCallback((start, end) => {
@@ -1390,21 +1194,8 @@ const DeliveryTrackingMap = ({
           }
         });
 
-        // Initialize Directions Service and Renderer
+        // Route line is our own Polyline (drawRoute) so it can be trimmed behind the rider without a new API call
         directionsServiceRef.current = new window.google.maps.DirectionsService();
-        directionsRendererRef.current = new window.google.maps.DirectionsRenderer({
-          map: mapInstance.current,
-          suppressMarkers: true, // We'll add custom markers
-          preserveViewport: true, // CRITICAL: Don't auto-adjust viewport when route is set - keep map stable
-          polylineOptions: {
-            strokeColor: '#ef4444',
-            strokeWeight: 4, // Thin, premium look
-            strokeOpacity: 0.8
-          }
-        });
-
-        // Ensure viewport never changes automatically - map stays stable
-        directionsRendererRef.current.setOptions({ preserveViewport: true });
 
         // Restaurant marker:
         // Do NOT remove it from the map based on status, because delivery status can briefly jitter
@@ -1648,55 +1439,44 @@ const DeliveryTrackingMap = ({
       }
     }
 
-    const now = Date.now();
     const route = getRouteToShow();
     if (!route || !route.start || !route.end) return;
+    const leg = routeLegRef.current;
 
-    // Only draw if coordinates changed meaningfully (approx > 5 meters)
-    // We reduced sensitivity here to prevent flickering during minor GPS jitter
-    const last = lastRouteRequestRef.current;
-    const startChanged = !last.start ||
-      Math.abs(last.start.lat - route.start.lat) > 0.0005 ||
-      Math.abs(last.start.lng - route.start.lng) > 0.0005;
-    const endChanged = !last.end ||
-      Math.abs(last.end.lat - route.end.lat) > 0.00005 ||
-      Math.abs(last.end.lng - route.end.lng) > 0.00005;
-
-    const lastPhase = lastRouteRequestRef.current.phase;
-    const currentRoutePhase = isPickedUp ? 'picked_up' : currentPhase;
-
-    if (startChanged || endChanged || lastPhase !== currentRoutePhase) {
-      const lastApiCall = lastRouteRequestRef.current.timestamp;
-      const forceRedraw = lastPhase !== currentRoutePhase;
-
-      if (now - lastApiCall > 10000 || startChanged || forceRedraw) {
-        lastRouteUpdateRef.current = now;
-        lastRouteRequestRef.current.phase = currentRoutePhase;
-
-        // 1. Manage Symbolic Arc (Restaurant -> Customer)
-        // Always show it if the order hasn't been picked up yet
-        if (!isPickedUp && restaurantCoords && customerCoords) {
-          drawSymbolicArc(restaurantCoords, customerCoords);
-        } else {
-          // Remove arc if picked up
-          if (symbolicArcRef.current) {
-            symbolicArcRef.current.setMap(null);
-            symbolicArcRef.current = null;
-          }
-        }
-
-        // 2. Manage Active Directions Route (Rider movement)
-        if (route && route.type === 'directions') {
-          drawRoute(route.start, route.end);
-        } else if (!route || route.type === 'symbolic') {
-          // Clear directions if we are only showing symbolic arc
-          if (directionsRendererRef.current) {
-            directionsRendererRef.current.setDirections({ routes: [] });
-            lastDirectionsRef.current = null;
-          }
-        }
+    // 1. Restaurant -> customer dashed arc until pickup (no API cost; redrawn only when it changes)
+    const arcKey = !isPickedUp && restaurantCoords && customerCoords
+      ? `${restaurantLat},${restaurantLng}|${customerCoords.lat},${customerCoords.lng}`
+      : null;
+    if (leg.arc !== arcKey) {
+      leg.arc = arcKey;
+      if (arcKey) drawSymbolicArc(restaurantCoords, customerCoords);
+      else if (symbolicArcRef.current) {
+        symbolicArcRef.current.setMap(null);
+        symbolicArcRef.current = null;
       }
     }
+
+    // 2. Road route. Each Directions call is billed, so: one call per destination, then only trim the
+    //    line behind the rider locally; re-route only when the rider leaves the route.
+    if (route.type !== 'directions') {
+      if (routePolylineRef.current) {
+        routePolylineRef.current.setMap(null);
+        routePolylineRef.current = null;
+      }
+      leg.leg = leg.pending = null;
+      return;
+    }
+
+    const legKey = `${Number(route.end.lat).toFixed(5)},${Number(route.end.lng).toFixed(5)}`;
+    const rider = deliveryBoyLat != null && deliveryBoyLng != null ? { lat: deliveryBoyLat, lng: deliveryBoyLng } : null;
+    const fromRider = !!rider && route.start.lat === rider.lat && route.start.lng === rider.lng;
+    const now = Date.now();
+    const plan = planRouteUpdate(leg, legKey, routePolylinePointsRef.current, rider, fromRider, now);
+    if (plan.path) routePolylineRef.current?.setPath(plan.path);
+    if (!plan.call) return;
+    leg.pending = legKey;
+    leg.at = now;
+    drawRoute(route.start, route.end, legKey);
   }, [
     isMapLoaded,
     order?.deliveryState?.currentPhase,

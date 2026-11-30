@@ -198,6 +198,32 @@ export function trimPolylineBehindRider(polyline, nearestPoint, segmentIndex) {
   return trimmedPolyline;
 }
 
+// ponytail: fixed 50 m / 30 s re-route rule (same as the rider app); each re-route is a billed Directions call
+export const OFF_ROUTE_M = 50;
+export const REROUTE_MS = 30000;
+
+/**
+ * Customer map route line: decide whether a (billed) Directions call is needed.
+ * @param {Object} leg - { leg: destination key of the drawn route, pending: key of last request, at: its time }
+ * @param {string} legKey - destination key of the route to show now
+ * @param {Array<{lat,lng}>|null} pts - drawn route points (belong to leg.leg)
+ * @param {{lat,lng}|null} rider - live rider position
+ * @param {boolean} fromRider - route starts at the rider (false: restaurant -> customer at pickup)
+ * @returns {{ call: boolean, path: Array|null }} path = line to show (trimmed behind the rider), null = unchanged
+ */
+export function planRouteUpdate(leg, legKey, pts, rider, fromRider, now) {
+  let path = null;
+  if (leg.leg === legKey && pts?.length > 1) {
+    const near = rider ? findNearestPointOnPolyline(pts, rider) : null;
+    const onRoute = !!near && near.distance <= OFF_ROUTE_M;
+    path = onRoute ? trimPolylineBehindRider(pts, near.nearestPoint, near.segmentIndex) : pts;
+    // A restaurant -> customer route is never re-requested: it would return the same line.
+    if (onRoute || !fromRider) return { call: false, path };
+  }
+  // New destination: call now. Off-route re-route / retry after a failed call: at most once per REROUTE_MS.
+  return { call: !(leg.pending === legKey && now - leg.at < REROUTE_MS), path };
+}
+
 /**
  * Calculate bearing/heading between two points
  * @param {number} lat1 - Starting latitude
