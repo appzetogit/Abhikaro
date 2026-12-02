@@ -2066,6 +2066,15 @@ export default function Cart() {
         // Server responded with error status
         const backendMessage = error.response.data?.message || `Server error: ${error.response.status}`
 
+        // Bill changed since it was shown (location moved / fee or price updated): refresh the
+        // summary so the user sees the correct amount and can confirm, instead of a dead-end error.
+        if (error.response.status === 409 && error.response.data?.code === "PRICE_MISMATCH") {
+          setCheckoutDeliveryAddress(prev => (prev ? { ...prev } : prev)) // new ref → pricing effect refetches
+          toast.info(`Bill updated to ₹${error.response.data?.data?.total ?? ""}. Please check the total and tap Place Order again.`)
+          setIsPlacingOrder(false)
+          return
+        }
+
         // FIXED: Handle restaurant location error specifically with user-friendly message
         if (backendMessage.includes('location') && (backendMessage.includes('not set') || backendMessage.includes('not found'))) {
           errorMessage = "This restaurant's location is not configured. Please contact support or try ordering from another restaurant."

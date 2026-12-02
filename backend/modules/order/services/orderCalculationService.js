@@ -254,7 +254,14 @@ export const calculateOrderPricing = async ({
     
     // Try to get user location from Firebase first (to avoid Google Maps API calls)
     let userLocationFromFirebase = null;
-    if (userId) {
+    // The address the order is delivered to decides the distance (platform fee). Firebase live
+    // location is only a fallback: it moves between cart preview and order placement, which made
+    // the server total differ from the one the user saw (PRICE_MISMATCH on place order).
+    const addrCoords = deliveryAddress?.location?.coordinates;
+    const addressHasCoords =
+      (Array.isArray(addrCoords) && Number(addrCoords[0]) && Number(addrCoords[1])) ||
+      (Number(deliveryAddress?.latitude) && Number(deliveryAddress?.longitude));
+    if (userId && !addressHasCoords) {
       try {
         // Convert userId to string if needed
         const userIdStr = userId?.toString ? userId.toString() : String(userId);
