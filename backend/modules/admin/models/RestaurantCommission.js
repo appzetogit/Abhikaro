@@ -150,9 +150,23 @@ export const removeMarkup = (price, pct) => {
 };
 
 // Admin share of a customer-facing (marked-up) amount; restaurant keeps amount - share.
-export const markupShare = (amount, pct) => {
+// Pass the order items: customer prices are rounded (356 × 1.1 = 391.6 → 392), so amount / 1.1
+// would hand the restaurant ₹356.36. With items the restaurant gets exactly its own price
+// (item.restaurantPrice, else removeMarkup) and the rounding paise go to admin.
+// amount = items subtotal − discount; the discount is still shared as before (discount / k).
+export const markupShare = (amount, pct, items) => {
   const n = Number(amount) || 0;
-  return pct > 0 ? Math.round((n - n / (1 + pct / 100)) * 100) / 100 : 0;
+  if (!(pct > 0)) return 0;
+  const k = 1 + pct / 100;
+  const list = Array.isArray(items) ? items.filter((i) => Number(i?.price) > 0) : [];
+  const qty = (i) => Number(i.quantity) || 1;
+  const subtotal = list.reduce((t, i) => t + Number(i.price) * qty(i), 0);
+  if (list.length && n > 0 && n <= subtotal + 0.01) {
+    const own = list.reduce((t, i) => t + Number(i.restaurantPrice ?? removeMarkup(i.price, pct)) * qty(i), 0);
+    const restaurantNet = own - (subtotal - n) / k;
+    return Math.round(Math.max(0, n - restaurantNet) * 100) / 100;
+  }
+  return Math.round((n - n / k) * 100) / 100;
 };
 
 const markupItem = (item, pct) => ({
@@ -181,9 +195,9 @@ export const markupMenu = (menu, pct) => {
 };
 
 // Commission = admin markup share of a customer-facing amount
-restaurantCommissionSchema.methods.calculateCommission = function(orderAmount) {
+restaurantCommissionSchema.methods.calculateCommission = function(orderAmount, items) {
   const value = markupPercentOf(this);
-  const commission = markupShare(orderAmount, value);
+  const commission = markupShare(orderAmount, value, items);
   return {
     commission,
     type: 'percentage',
@@ -222,11 +236,11 @@ restaurantCommissionSchema.statics.getMarkupPercentMap = async function(restaura
 };
 
 // Static method to calculate commission for a restaurant and (customer-facing) order amount
-restaurantCommissionSchema.statics.calculateCommissionForOrder = async function(restaurantId, orderAmount) {
+restaurantCommissionSchema.statics.calculateCommissionForOrder = async function(restaurantId, orderAmount, items) {
   const commission = await this.findOne(byRestaurant(restaurantId));
-  if (commission) return commission.calculateCommission(orderAmount);
+  if (commission) return commission.calculateCommission(orderAmount, items);
   return {
-    commission: markupShare(orderAmount, DEFAULT_MARKUP_PERCENT),
+    commission: markupShare(orderAmount, DEFAULT_MARKUP_PERCENT, items),
     type: 'percentage',
     value: DEFAULT_MARKUP_PERCENT,
     orderAmount,

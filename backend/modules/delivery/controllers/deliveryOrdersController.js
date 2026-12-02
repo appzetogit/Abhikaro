@@ -2001,7 +2001,7 @@ export const confirmOrderId = asyncHandler(async (req, res) => {
             const adminShare = Math.round(totalAmount * (adminPct / 100) * 100) / 100;
             restaurantShare = Math.round((totalAmount - hotelShare - adminShare) * 100) / 100;
           } else {
-            const { commission } = await RestaurantCommission.calculateCommissionForOrder(restaurantId, totalAmount);
+            const { commission } = await RestaurantCommission.calculateCommissionForOrder(restaurantId, totalAmount, updatedOrder.items);
             restaurantShare = Math.round((totalAmount - commission) * 100) / 100;
           }
 
@@ -2935,6 +2935,7 @@ export const completeDelivery = asyncHandler(async (req, res) => {
           await RestaurantCommission.calculateCommissionForOrder(
             restaurant._id,
             foodPrice,
+            order.items,
           );
 
         const totalCommissionAmount = commissionResult.commission || 0;

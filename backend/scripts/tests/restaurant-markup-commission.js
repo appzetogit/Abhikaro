@@ -26,6 +26,27 @@ assert.equal(markupPercentOf({ status: true, defaultCommission: { type: "percent
 const doc = new RestaurantCommission({ defaultCommission: { type: "percentage", value: 20 }, status: true });
 assert.equal(240 - doc.calculateCommission(240).commission, 200);
 
+// Rounded customer price: restaurant ₹356 at 10% → customer ₹392 (391.6 rounded).
+// Restaurant must get exactly 356, the 0.4 rounding goes to admin (ORD-1796191300900-567 gave 356.36).
+assert.equal(applyMarkup(356, 10), 392);
+const paneer = [{ price: 392, quantity: 1, restaurantPrice: 356 }];
+assert.equal(markupShare(392, 10, paneer), 36);
+assert.equal(markupShare(392, 10, [{ price: 392, quantity: 1 }]), 36, "unstamped item → removeMarkup");
+// many items / qty: restaurant = Σ own price × qty for every combination
+for (const pct of [10, 20, 30, 12.5]) {
+  for (let p = 1; p <= 600; p += 7) {
+    const items = [{ price: applyMarkup(p, pct), quantity: 3 }, { price: applyMarkup(p + 1, pct), quantity: 2 }];
+    const sub = items.reduce((t, i) => t + i.price * i.quantity, 0);
+    assert.equal(Math.round((sub - markupShare(sub, pct, items)) * 100) / 100, p * 3 + (p + 1) * 2, `p=${p} pct=${pct}`);
+  }
+}
+// restaurant discount still shared like before: (S − D) with D/k taken off the restaurant
+assert.equal(markupShare(372, 10, paneer), Math.round((372 - (356 - 20 / 1.1)) * 100) / 100);
+// amount not an items subtotal (e.g. full bill) → old formula, never hands fees to restaurant
+assert.equal(markupShare(470, 10, paneer), markupShare(470, 10));
+assert.equal(new RestaurantCommission({ defaultCommission: { type: "percentage", value: 10 }, status: true })
+  .calculateCommission(392, paneer).commission, 36);
+
 // menu markup: price, originalPrice, fixed discount, variations, addons, subsections
 const menu = {
   sections: [{

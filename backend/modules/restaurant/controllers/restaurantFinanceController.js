@@ -118,9 +118,9 @@ export const getRestaurantFinance = asyncHandler(async (req, res) => {
 
     // Helper function to calculate commission for an order
     // Admin markup share of the customer-facing food price (restaurant keeps the rest)
-    const calculateCommissionForOrder = (orderAmount) => {
+    const calculateCommissionForOrder = (orderAmount, items) => {
       const value = markupPercentOf(restaurantCommission);
-      return { commission: markupShare(orderAmount, value), type: 'percentage', value };
+      return { commission: markupShare(orderAmount, value, items), type: 'percentage', value };
     };
 
     // Get current cycle orders (delivered orders in current week)
@@ -239,7 +239,7 @@ export const getRestaurantFinance = asyncHandler(async (req, res) => {
         payout = order.restaurantShare || 0;
         commission = order.adminCommission || 0;
       } else {
-        const commissionData = calculateCommissionForOrder(foodPrice);
+        const commissionData = calculateCommissionForOrder(foodPrice, order.items);
         commission = commissionData.commission;
         payout = foodPrice - commission;
       }
@@ -531,7 +531,7 @@ export const getRestaurantFinance = asyncHandler(async (req, res) => {
           payout = order.restaurantShare || 0;
           commission = order.adminCommission || 0;
         } else {
-          const commissionData = calculateCommissionForOrder(foodPrice);
+          const commissionData = calculateCommissionForOrder(foodPrice, order.items);
           commission = commissionData.commission;
           payout = foodPrice - commission;
         }

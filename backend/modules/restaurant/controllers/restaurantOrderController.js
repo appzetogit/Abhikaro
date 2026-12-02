@@ -1600,7 +1600,8 @@ export const markOrderReady = asyncHandler(async (req, res) => {
             const orderTotal = order.pricing?.subtotal || order.pricing?.total || 0;
             const commissionResult = await RestaurantCommission.calculateCommissionForOrder(
               restaurant._id,
-              orderTotal
+              orderTotal,
+              order.items
             );
             const commission = commissionResult.commission || 0;
             wallet.addTransaction({

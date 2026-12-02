@@ -117,6 +117,7 @@ export const calculateOrderSettlement = async (orderId) => {
         await RestaurantCommission.calculateCommissionForOrder(
           restaurant._id,
           foodPrice,
+          order.items,
         );
 
       const commissionAmount =
@@ -229,7 +230,7 @@ export const calculateOrderSettlement = async (orderId) => {
         }
 
         // Markup model: restaurant keeps its price; hotel share comes out of the admin markup
-        const calculation = await RestaurantCommission.calculateCommissionForOrder(restaurant._id, foodPrice);
+        const calculation = await RestaurantCommission.calculateCommissionForOrder(restaurant._id, foodPrice, order.items);
         const restaurantCommissionAmount = calculation.commission;
         const restaurantCommissionPct = calculation.value;
         const hotelShare = Math.round(foodPrice * (hotelPct / 100) * 100) / 100;

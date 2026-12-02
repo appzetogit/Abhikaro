@@ -470,7 +470,7 @@ export const createOrder = async (req, res) => {
 
       // Markup model: restaurant keeps its own price, admin gets the markup on top.
       // QR orders: hotel share comes out of the admin markup.
-      const calc = await RestaurantCommission.calculateCommissionForOrder(restaurant._id, commissionableAmount);
+      const calc = await RestaurantCommission.calculateCommissionForOrder(restaurant._id, commissionableAmount, items);
       const totalCommissionAmount = calc.commission;
       const restaurantAmount = r2(commissionableAmount - totalCommissionAmount);
       const hotelAmount = hotelReference ? r2(commissionableAmount * (hotelPct / 100)) : 0;

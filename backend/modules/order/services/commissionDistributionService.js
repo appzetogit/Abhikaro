@@ -122,7 +122,7 @@ export const distributeCommissions = async (orderId) => {
 
         // Markup model: restaurant keeps its price; hotel share comes out of the admin markup
         const RestaurantCommission = (await import("../../admin/models/RestaurantCommission.js")).default;
-        const calculation = await RestaurantCommission.calculateCommissionForOrder(restaurantId, totalAmount);
+        const calculation = await RestaurantCommission.calculateCommissionForOrder(restaurantId, totalAmount, order.items);
         const totalCommissionAmount = calculation.commission;
 
         hotelShare = Math.round(totalAmount * (hotelPct / 100) * 100) / 100;
