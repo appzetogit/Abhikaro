@@ -154,51 +154,8 @@ export const getRestaurantFinance = asyncHandler(async (req, res) => {
       .lean();
     }
 
-    console.log(
-      `📊 Finance API - Current cycle orders found: ${currentCycleOrders.length} for restaurant ${restaurantPublicId || restaurantObjectId}`,
-    );
-    console.log(`📅 Date range: ${currentCycleStart.toISOString()} to ${currentCycleEnd.toISOString()}`);
-
-    // Get all unique user IDs from orders
-    const userIds = [...new Set(currentCycleOrders.map(order => {
-      if (!order.userId) return null;
-      // If populated, use _id, otherwise use the value directly
-      if (typeof order.userId === 'object' && order.userId._id) {
-        return order.userId._id.toString();
-      } else if (typeof order.userId === 'object' && mongoose.Types.ObjectId.isValid(order.userId)) {
-        return order.userId.toString();
-      } else {
-        return order.userId.toString();
-      }
-    }).filter(Boolean))];
-    
-    console.log(`📋 Found ${userIds.length} unique user IDs:`, userIds);
-    
-    // Fetch user data in bulk
-    let usersMap = {};
-    if (userIds.length > 0) {
-      try {
-        const UserModel = (await import('../../auth/models/User.js')).default;
-        // Convert string IDs to ObjectIds for query
-        const objectIds = userIds.map(id => {
-          try {
-            return mongoose.Types.ObjectId.isValid(id) ? new mongoose.Types.ObjectId(id) : id;
-          } catch (e) {
-            return id;
-          }
-        });
-        const users = await UserModel.find({ _id: { $in: objectIds } })
-          .select('name phone email')
-          .lean();
-        console.log(`👥 Fetched ${users.length} users from database`);
-        users.forEach(user => {
-          usersMap[user._id.toString()] = user;
-        });
-        console.log(`📝 Users map created with ${Object.keys(usersMap).length} entries`);
-      } catch (error) {
-        console.error('❌ Error fetching users:', error);
-      }
-    }
+    // populate('userId') already resolves customers; a missing user stays 'N/A'
+    const usersMap = {};
 
     // Fetch settlements for current cycle orders in bulk
     const currentOrderIds = currentCycleOrders.map(o => o._id);
@@ -300,13 +257,8 @@ export const getRestaurantFinance = asyncHandler(async (req, res) => {
             customerName = user.name || 'N/A';
             customerPhone = user.phone || 'N/A';
             customerEmail = user.email || 'N/A';
-          } else {
-            // Debug: log if user not found
-            console.log(`⚠️ User not found in map for userId: ${userIdStr}, orderId: ${order.orderId}`);
           }
         }
-      } else {
-        console.log(`⚠️ No userId found for order: ${order.orderId}`);
       }
       
       // Format payment method - no need to fetch full order as we already selected payment
@@ -367,7 +319,6 @@ export const getRestaurantFinance = asyncHandler(async (req, res) => {
     .populate('user', 'name phone email')
     .lean();
 
-    console.log(`🍽️ Finance API - Current cycle dining bookings found: ${currentCycleDiningBookings.length}`);
 
     const currentCycleDiningData = currentCycleDiningBookings.map((booking) => {
       const finalAmount = booking.finalAmount || booking.billAmount || 0;
@@ -453,6 +404,7 @@ export const getRestaurantFinance = asyncHandler(async (req, res) => {
       // First try with deliveredAt, if not found, use tracking.delivered.timestamp as fallback
       let pastCycleOrders = await Order.find(query)
       .populate('userId', 'name phone email')
+      .select('orderId userId items pricing payment status address createdAt deliveredAt restaurantShare adminCommission')
       .sort({ deliveredAt: -1, createdAt: -1 })
       .lean();
 
@@ -473,40 +425,8 @@ export const getRestaurantFinance = asyncHandler(async (req, res) => {
         .lean();
       }
 
-      console.log(`📊 Finance API - Past cycle orders found: ${pastCycleOrders.length} for date range: ${startDate} to ${endDate} (isAll: ${isAll})`);
-
-      // Get all unique user IDs from past cycle orders
-      const pastUserIds = [...new Set(pastCycleOrders.map(order => {
-        if (!order.userId) return null;
-        // Handle both populated and non-populated userId
-        if (typeof order.userId === 'object' && order.userId._id) {
-          return order.userId._id.toString();
-        } else if (typeof order.userId === 'object' && mongoose.Types.ObjectId.isValid(order.userId)) {
-          return order.userId.toString();
-        } else {
-          return order.userId.toString();
-        }
-      }).filter(Boolean))];
-      
-      console.log(`📋 Found ${pastUserIds.length} unique user IDs for past cycle:`, pastUserIds);
-      
-      // Fetch user data in bulk for past cycle
-      let pastUsersMap = {};
-      if (pastUserIds.length > 0) {
-        try {
-          const UserModel = (await import('../../auth/models/User.js')).default;
-          const users = await UserModel.find({ _id: { $in: pastUserIds.map(id => new mongoose.Types.ObjectId(id)) } })
-            .select('name phone email')
-            .lean();
-          console.log(`👥 Fetched ${users.length} users for past cycle from database`);
-          users.forEach(user => {
-            pastUsersMap[user._id.toString()] = user;
-          });
-          console.log(`📝 Past users map keys:`, Object.keys(pastUsersMap));
-        } catch (error) {
-          console.error('❌ Error fetching users for past cycle:', error);
-        }
-      }
+      // populate('userId') already resolves customers; a missing user stays 'N/A'
+      const pastUsersMap = {};
 
       // Fetch settlements for past cycle orders in bulk
       const pastOrderIds = pastCycleOrders.map(o => o._id);
@@ -565,31 +485,22 @@ export const getRestaurantFinance = asyncHandler(async (req, res) => {
               customerName = user.name || 'N/A';
               customerPhone = user.phone || 'N/A';
               customerEmail = user.email || 'N/A';
-            } else {
-              // Debug: log if user not found
-              console.log(`⚠️ User not found in pastUsersMap for userId: ${userIdStr}, orderId: ${order.orderId}`);
             }
           }
-        } else {
-          console.log(`⚠️ No userId found for order: ${order.orderId}`);
         }
-        
+
         // Format payment method
         let paymentMethod = 'N/A';
         if (order.payment && order.payment.method) {
           const method = order.payment.method;
           paymentMethod = method.charAt(0).toUpperCase() + method.slice(1);
-        } else {
-          console.log(`⚠️ No payment method found for past order: ${order.orderId}, payment object:`, order.payment);
         }
-        
+
         // Format order status
         let orderStatus = 'N/A';
         if (order.status) {
           const status = order.status;
           orderStatus = status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, ' ');
-        } else {
-          console.log(`⚠️ No status found for past order: ${order.orderId}`);
         }
         
         return {
@@ -653,24 +564,9 @@ export const getRestaurantFinance = asyncHandler(async (req, res) => {
     const availablePayout = Math.max(0, Math.round((currentCyclePayout - totalWithdrawals) * 100) / 100);
 
     // Get actual withdrawable balance from RestaurantWallet (used by withdrawal API for validation)
+    // Reuse the wallet loaded (and backfilled) above instead of fetching it again
     let withdrawableBalance = availablePayout;
-    try {
-      if (restaurantMongoId) {
-        const wallet = await RestaurantWallet.findOrCreateByRestaurantId(restaurantMongoId);
-        withdrawableBalance = Number(wallet.totalBalance) || 0;
-        console.log('💰 Wallet balance:', { restaurantId: restaurantMongoId.toString(), withdrawableBalance });
-      }
-    } catch (walletErr) {
-      console.warn('⚠️ Could not fetch restaurant wallet:', walletErr.message);
-    }
-    
-    console.log('💰 Finance Calculation:', {
-      currentCyclePayout,
-      totalWithdrawals,
-      availablePayout,
-      withdrawalsCount: allWithdrawals.length,
-      withdrawals: allWithdrawals.map(w => ({ id: w._id, amount: w.amount, status: w.status }))
-    });
+    if (wallet) withdrawableBalance = Number(wallet.totalBalance) || 0;
 
     return successResponse(res, 200, 'Finance data retrieved successfully', {
       currentCycle: {

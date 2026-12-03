@@ -51,6 +51,7 @@ const logger = winston.createLogger({
  */
 const dashboardStatsMemoryCache = new Map();
 const DASHBOARD_CACHE_TTL_MS = 30 * 1000; // 30 seconds
+const IST_OFFSET_MS = 330 * 60 * 1000; // Asia/Kolkata, no DST
 
 export const getDashboardStats = asyncHandler(async (req, res) => {
   try {
@@ -78,46 +79,40 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
     const last24Hours = new Date(now.getTime() - 24 * 60 * 60 * 1000);
 
     // Helper: parse time filter into date range
+    // Ranges are IST calendar days whatever the server TZ (VPS runs UTC, so
+    // plain local-time math made "Today" start at 05:30 IST).
     function getTimeFilterRange() {
-      const startOfToday = new Date(
-        now.getFullYear(),
-        now.getMonth(),
-        now.getDate(),
-      );
+      const ist = new Date(now.getTime() + IST_OFFSET_MS); // UTC fields = IST wall clock
+      const y = ist.getUTCFullYear();
+      const m = ist.getUTCMonth();
+      const d = ist.getUTCDate();
+      const istDate = (yy, mm, dd) => new Date(Date.UTC(yy, mm, dd) - IST_OFFSET_MS);
 
       switch (timeFilter) {
-        case "today": {
-          const from = startOfToday;
-          const to = new Date(startOfToday);
-          to.setDate(to.getDate() + 1);
-          return { from, to, granularity: "hour" };
-        }
+        case "today":
+          return { from: istDate(y, m, d), to: istDate(y, m, d + 1), granularity: "hour" };
         case "week": {
-          const day = startOfToday.getDay(); // 0 (Sun) - 6 (Sat)
-          const diffToMonday = (day + 6) % 7; // days since Monday
-          const from = new Date(startOfToday);
-          from.setDate(from.getDate() - diffToMonday);
-          const to = new Date(from);
-          to.setDate(to.getDate() + 7);
-          return { from, to, granularity: "day" };
+          const diffToMonday = (ist.getUTCDay() + 6) % 7; // days since Monday
+          return {
+            from: istDate(y, m, d - diffToMonday),
+            to: istDate(y, m, d - diffToMonday + 7),
+            granularity: "day",
+          };
         }
-        case "month": {
-          const from = new Date(now.getFullYear(), now.getMonth(), 1);
-          const to = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-          return { from, to, granularity: "day" };
-        }
-        case "year": {
-          const from = new Date(now.getFullYear(), 0, 1);
-          const to = new Date(now.getFullYear() + 1, 0, 1);
-          return { from, to, granularity: "month" };
-        }
+        case "month":
+          return { from: istDate(y, m, 1), to: istDate(y, m + 1, 1), granularity: "day" };
+        case "year":
+          return { from: istDate(y, 0, 1), to: istDate(y + 1, 0, 1), granularity: "month" };
         case "custom": {
           if (!startDate || !endDate) {
             return { from: null, to: null, granularity: "day" };
           }
-          const from = new Date(startDate);
-          const to = new Date(endDate);
-          to.setHours(23, 59, 59, 999);
+          // "YYYY-MM-DD" from <input type="date"> parses as UTC midnight
+          const from = new Date(Date.parse(startDate) - IST_OFFSET_MS);
+          const to = new Date(Date.parse(endDate) + 24 * 60 * 60 * 1000 - IST_OFFSET_MS - 1);
+          if (isNaN(from) || isNaN(to)) {
+            return { from: null, to: null, granularity: "day" };
+          }
 
           const diffMs = to.getTime() - from.getTime();
           const diffDays = diffMs / (1000 * 60 * 60 * 24);
@@ -156,24 +151,20 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
 
         let key;
         let label;
+        const ist = new Date(date.getTime() + IST_OFFSET_MS); // read via getUTC*
+        const pad = (n) => n.toString().padStart(2, "0");
+        const monthLabel = ist.toLocaleString("en-US", { month: "short", timeZone: "UTC" });
 
         if (granularity === "hour") {
-          const hour = date.getHours();
-          key = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}-${hour}`;
-          label = `${hour.toString().padStart(2, "0")}:00`;
+          const hour = ist.getUTCHours();
+          key = `${ist.getUTCFullYear()}-${pad(ist.getUTCMonth())}-${pad(ist.getUTCDate())}-${pad(hour)}`;
+          label = `${pad(hour)}:00`;
         } else if (granularity === "day") {
-          const dayKey = new Date(
-            date.getFullYear(),
-            date.getMonth(),
-            date.getDate(),
-          );
-          key = dayKey.toISOString();
-          label = `${dayKey.getDate()} ${dayKey.toLocaleString("en-US", {
-            month: "short",
-          })}`;
+          key = `${ist.getUTCFullYear()}-${pad(ist.getUTCMonth())}-${pad(ist.getUTCDate())}`;
+          label = `${ist.getUTCDate()} ${monthLabel}`;
         } else {
-          key = `${date.getFullYear()}-${date.getMonth()}`;
-          label = date.toLocaleString("en-US", { month: "short" });
+          key = `${ist.getUTCFullYear()}-${pad(ist.getUTCMonth())}`;
+          label = monthLabel;
         }
 
         const bucket =
@@ -262,16 +253,44 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
     }
 
     // Resolve zone filter (if any)
+    // Restaurants/partners don't store a zoneId and old orders have none, so
+    // zone membership = location inside the zone polygon (same rule as order placement).
     let zoneIdFilter = null;
+    let zoneRestaurantIds = []; // ObjectIds
+    let zoneRestaurantKeys = []; // _id strings + "REST-..." ids, as Order.restaurantId may hold either
+    let zoneDeliveryIds = [];
     if (zone && zone !== "all" && zone !== "All Zones") {
-      const zoneDoc = await Zone.findOne({
-        name: { $regex: zone, $options: "i" },
-      })
-        .select("_id name")
+      const zoneDoc = await Zone.findOne({ name: zone })
+        .select("_id name coordinates")
         .lean();
 
       if (zoneDoc?._id) {
         zoneIdFilter = zoneDoc._id.toString();
+        const latLng = (loc) => [
+          Number(loc?.latitude ?? loc?.coordinates?.[1]),
+          Number(loc?.longitude ?? loc?.coordinates?.[0]),
+        ];
+        const [restaurantsAll, partnersAll] = await Promise.all([
+          Restaurant.find({}).select("_id restaurantId location").lean(),
+          Delivery.find({})
+            .select("_id availability.currentLocation availability.latitude availability.longitude availability.zones")
+            .lean(),
+        ]);
+        restaurantsAll
+          .filter((r) => isPointInZone(...latLng(r.location), zoneDoc.coordinates))
+          .forEach((r) => {
+            zoneRestaurantIds.push(r._id);
+            zoneRestaurantKeys.push(r._id.toString());
+            if (r.restaurantId) zoneRestaurantKeys.push(r.restaurantId);
+          });
+        zoneDeliveryIds = partnersAll
+          .filter((p) => {
+            const a = p.availability || {};
+            if ((a.zones || []).some((z) => z.toString() === zoneIdFilter)) return true;
+            const [lat, lng] = a.latitude != null ? [a.latitude, a.longitude] : latLng(a.currentLocation);
+            return isPointInZone(lat, lng, zoneDoc.coordinates);
+          })
+          .map((p) => p._id);
       }
     }
 
@@ -766,7 +785,10 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
     // Filtered branch (zone/time)
     const orderFilter = {};
     if (zoneIdFilter) {
-      orderFilter["assignmentInfo.zoneId"] = zoneIdFilter;
+      orderFilter.$or = [
+        { zoneId: zoneIdFilter },
+        { restaurantId: { $in: zoneRestaurantKeys } },
+      ];
     }
     if (from || to) {
       orderFilter.createdAt = {};
@@ -806,7 +828,7 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
       Restaurant.countDocuments(
         zoneIdFilter
           ? {
-              zoneId: zoneIdFilter,
+              _id: { $in: zoneRestaurantIds },
               approvedAt: { $exists: true, $ne: null },
               isDeleted: { $ne: true },
             }
@@ -818,7 +840,7 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
       Restaurant.countDocuments(
         zoneIdFilter
           ? {
-              zoneId: zoneIdFilter,
+              _id: { $in: zoneRestaurantIds },
               approvedAt: { $exists: true, $ne: null },
               isActive: true,
               isDeleted: { $ne: true },
@@ -833,14 +855,14 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
         zoneIdFilter
           ? {
               ...pendingRestaurantRequestsQuery,
-              zoneId: zoneIdFilter,
+              _id: { $in: zoneRestaurantIds },
             }
           : pendingRestaurantRequestsQuery,
       ),
       Delivery.countDocuments(
         zoneIdFilter
           ? {
-              "availability.zones": zoneIdFilter,
+              _id: { $in: zoneDeliveryIds },
               status: { $in: ["approved", "active"] },
             }
           : {
@@ -850,7 +872,7 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
       Delivery.countDocuments(
         zoneIdFilter
           ? {
-              "availability.zones": zoneIdFilter,
+              _id: { $in: zoneDeliveryIds },
               status: { $in: ["approved", "active"] },
               isActive: true,
             }
@@ -862,7 +884,7 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
       Delivery.countDocuments(
         zoneIdFilter
           ? {
-              "availability.zones": zoneIdFilter,
+              _id: { $in: zoneDeliveryIds },
               status: "pending",
             }
           : {
@@ -911,7 +933,10 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
           }),
       restaurantIdsSet.size > 0
         ? Restaurant.find({
-            restaurantId: { $in: Array.from(restaurantIdsSet) },
+            $or: [
+              { restaurantId: { $in: Array.from(restaurantIdsSet) } },
+              { _id: { $in: Array.from(restaurantIdsSet).filter((id) => mongoose.Types.ObjectId.isValid(id)) } },
+            ],
           }).select("_id").lean()
         : [],
     ]);
@@ -1010,41 +1035,32 @@ export const getDashboardStats = asyncHandler(async (req, res) => {
       return ts >= last24Hours;
     }).length;
 
+    // Foods/addons are a catalog count (not time-bound): same rules as the
+    // unfiltered branch, narrowed to the zone's restaurants when a zone is set.
     let totalFoods = 0;
     let totalAddons = 0;
-    if (restaurantDocs.length > 0) {
-      const restaurantObjectIds = restaurantDocs
-        .map((r) => r._id)
-        .filter((id) => mongoose.Types.ObjectId.isValid(id));
-
-      const activeMenus = restaurantObjectIds.length > 0
-        ? await Menu.find({
-            isActive: true,
-            restaurant: { $in: restaurantObjectIds },
-          }).select("sections addons").lean()
-        : [];
-
-      activeMenus.forEach((menu) => {
-        if (menu.sections && Array.isArray(menu.sections)) {
-          menu.sections.forEach((section) => {
-            if (section.items && Array.isArray(section.items)) {
-              totalFoods += section.items.length;
-            }
-            if (section.subsections && Array.isArray(section.subsections)) {
-              section.subsections.forEach((subsection) => {
-                if (subsection.items && Array.isArray(subsection.items)) {
-                  totalFoods += subsection.items.length;
-                }
-              });
-            }
-          });
-        }
-
-        if (menu.addons && Array.isArray(menu.addons)) {
-          totalAddons += menu.addons.length;
-        }
-      });
-    }
+    const menuRestaurantIds = (
+      await Restaurant.find({
+        approvedAt: { $exists: true, $ne: null },
+        isActive: true,
+        ...(zoneIdFilter ? { _id: { $in: zoneRestaurantIds } } : {}),
+      }).select("_id").lean()
+    ).map((r) => r._id);
+    const activeMenus = menuRestaurantIds.length > 0
+      ? await Menu.find({ isActive: true, restaurant: { $in: menuRestaurantIds } })
+          .select("sections addons").lean()
+      : [];
+    const countItems = (items) =>
+      (items || []).filter((i) => i.approvalStatus !== "rejected" && i.isAvailable !== false).length;
+    activeMenus.forEach((menu) => {
+      (menu.sections || [])
+        .filter((sec) => sec.isAvailable !== false)
+        .forEach((sec) => {
+          totalFoods += countItems(sec.items);
+          (sec.subsections || []).forEach((sub) => { totalFoods += countItems(sub.items); });
+        });
+      totalAddons += (menu.addons || []).filter((a) => a.approvalStatus !== "rejected").length;
+    });
 
     const monthlyData = buildChartDataFromOrders(
       deliveredOrders,
