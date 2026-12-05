@@ -960,7 +960,6 @@ export default function PageNavbar({
           <Button
             variant="ghost"
             onClick={handleLocationClick}
-            disabled={loading}
             className="h-auto px-0 py-0 hover:bg-transparent transition-colors flex-shrink-0"
           >
             {loading ? (

@@ -872,7 +872,8 @@ export default function Cart() {
           setFeeSettings({
             deliveryFee: response.data.data.feeSettings.deliveryFee || 25,
             freeDeliveryThreshold: response.data.data.feeSettings.freeDeliveryThreshold || 149,
-            platformFee: response.data.data.feeSettings.platformFee || 5,
+            platformFee: response.data.data.feeSettings.platformFee ?? 5,
+            platformFeeRanges: response.data.data.feeSettings.platformFeeRanges || [],
             gstRate: response.data.data.feeSettings.gstRate || 5,
             deliveryFeeRanges: response.data.data.feeSettings.deliveryFeeRanges || [], // Include delivery fee ranges
           })
@@ -1088,7 +1089,8 @@ export default function Cart() {
   // Use backend pricing if available, otherwise fallback to database settings
   const subtotal = pricing?.subtotal || cart.reduce((sum, item) => sum + (item.price || 0) * (item.quantity || 1), 0)
   const deliveryFee = pricing?.deliveryFee ?? calculateDeliveryFeeFromRanges(subtotal)
-  const platformFee = pricing?.platformFee || feeSettings.platformFee
+  // Until backend pricing arrives: slabs configured → 0 (distance unknown here), else the flat default
+  const platformFee = pricing?.platformFee ?? (feeSettings.platformFeeRanges?.length ? 0 : feeSettings.platformFee)
   const gstCharges = pricing?.tax || Math.round(subtotal * (feeSettings.gstRate / 100))
 
   // Base discount from backend pricing or applied coupon (restaurant‑impacting discount)
@@ -2712,7 +2714,9 @@ export default function Cart() {
                     </div>
                     <div className="flex justify-between text-sm md:text-base">
                       <span className="text-gray-600 dark:text-gray-400">Platform Fee</span>
-                      <span className="text-gray-800 dark:text-gray-200">₹{platformFee}</span>
+                      <span className={platformFee === 0 ? "text-red-600 dark:text-red-400" : "text-gray-800 dark:text-gray-200"}>
+                        {platformFee === 0 ? "FREE" : `₹${platformFee}`}
+                      </span>
                     </div>
                     <div className="flex justify-between text-sm md:text-base">
                       <span className="text-gray-600 dark:text-gray-400">GST</span>

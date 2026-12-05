@@ -127,15 +127,14 @@ export const calculateDeliveryFee = async (orderValue, restaurant, deliveryAddre
 export const calculatePlatformFee = async (distanceInKm = null) => {
   const feeSettings = await getFeeSettings();
   
-  // If distance is provided and platform fee ranges are configured, use distance-based calculation
-  if (distanceInKm !== null && distanceInKm !== undefined && 
-      feeSettings.platformFeeRanges && 
-      Array.isArray(feeSettings.platformFeeRanges) && 
-      feeSettings.platformFeeRanges.length > 0) {
-    
+  // Slabs configured → slab fee, or free if no slab matches (e.g. 0-2 km when slabs start at 2).
+  // Default platformFee is used only when NO slab is configured.
+  if (Array.isArray(feeSettings.platformFeeRanges) && feeSettings.platformFeeRanges.length > 0) {
+    if (distanceInKm === null || distanceInKm === undefined) return 0;
+
     // Sort ranges by min value to ensure proper checking
     const sortedRanges = [...feeSettings.platformFeeRanges].sort((a, b) => a.min - b.min);
-    
+
     // Find matching range (distance >= min && distance < max)
     // For the last range, we check distance >= min && distance <= max
     for (let i = 0; i < sortedRanges.length; i++) {
@@ -154,10 +153,11 @@ export const calculatePlatformFee = async (distanceInKm = null) => {
         }
       }
     }
+    return 0;
   }
-  
-  // Fallback to default platform fee if no range matches or distance not provided
-  return feeSettings.platformFee || 5;
+
+  // No slabs configured → default platform fee
+  return feeSettings.platformFee ?? 5;
 };
 
 /**

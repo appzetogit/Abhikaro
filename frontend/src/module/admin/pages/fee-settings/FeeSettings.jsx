@@ -31,7 +31,7 @@ export default function FeeSettings() {
           deliveryFee: response.data.data.feeSettings.deliveryFee || 25,
           deliveryFeeRanges: response.data.data.feeSettings.deliveryFeeRanges || [],
           freeDeliveryThreshold: response.data.data.feeSettings.freeDeliveryThreshold || 149,
-          platformFee: response.data.data.feeSettings.platformFee || 5,
+          platformFee: response.data.data.feeSettings.platformFee ?? 5,
           platformFeeRanges: response.data.data.feeSettings.platformFeeRanges || [],
           gstRate: response.data.data.feeSettings.gstRate || 5,
         })
@@ -50,16 +50,16 @@ export default function FeeSettings() {
   }, [])
 
   // Save fee settings
-  const handleSaveFeeSettings = async () => {
+  const handleSaveFeeSettings = async (settings = feeSettings) => {
     try {
       setSavingFeeSettings(true)
       const response = await adminAPI.createOrUpdateFeeSettings({
-        deliveryFee: Number(feeSettings.deliveryFee),
-        deliveryFeeRanges: feeSettings.deliveryFeeRanges,
-        freeDeliveryThreshold: Number(feeSettings.freeDeliveryThreshold),
-        platformFee: Number(feeSettings.platformFee),
-        platformFeeRanges: feeSettings.platformFeeRanges,
-        gstRate: Number(feeSettings.gstRate),
+        deliveryFee: Number(settings.deliveryFee),
+        deliveryFeeRanges: settings.deliveryFeeRanges,
+        freeDeliveryThreshold: Number(settings.freeDeliveryThreshold),
+        platformFee: Number(settings.platformFee),
+        platformFeeRanges: settings.platformFeeRanges,
+        gstRate: Number(settings.gstRate),
         isActive: true,
       })
 
@@ -75,6 +75,13 @@ export default function FeeSettings() {
     } finally {
       setSavingFeeSettings(false)
     }
+  }
+
+  // Slab changes persist immediately — the Save button is far above the tables and was easy to miss
+  const saveRanges = (patch) => {
+    const next = { ...feeSettings, ...patch }
+    setFeeSettings(next)
+    handleSaveFeeSettings(next)
   }
 
   // Add new delivery fee range
@@ -107,22 +114,13 @@ export default function FeeSettings() {
       }
     }
 
-    setFeeSettings({
-      ...feeSettings,
-      deliveryFeeRanges: [...ranges, { min, max, fee }].sort((a, b) => a.min - b.min)
-    })
+    saveRanges({ deliveryFeeRanges: [...ranges, { min, max, fee }].sort((a, b) => a.min - b.min) })
     setNewRange({ min: '', max: '', fee: '' })
-    toast.success('Range added successfully')
   }
 
   // Delete delivery fee range
   const handleDeleteRange = (index) => {
-    const newRanges = feeSettings.deliveryFeeRanges.filter((_, i) => i !== index)
-    setFeeSettings({
-      ...feeSettings,
-      deliveryFeeRanges: newRanges
-    })
-    toast.success('Range deleted successfully')
+    saveRanges({ deliveryFeeRanges: feeSettings.deliveryFeeRanges.filter((_, i) => i !== index) })
   }
 
   // Edit delivery fee range
@@ -169,13 +167,9 @@ export default function FeeSettings() {
     ranges.push({ min, max, fee })
     ranges.sort((a, b) => a.min - b.min)
 
-    setFeeSettings({
-      ...feeSettings,
-      deliveryFeeRanges: ranges
-    })
+    saveRanges({ deliveryFeeRanges: ranges })
     setNewRange({ min: '', max: '', fee: '' })
     setEditingRangeIndex(null)
-    toast.success('Range updated successfully')
   }
 
   // Cancel edit
@@ -214,22 +208,13 @@ export default function FeeSettings() {
       }
     }
 
-    setFeeSettings({
-      ...feeSettings,
-      platformFeeRanges: [...ranges, { min, max, fee }].sort((a, b) => a.min - b.min)
-    })
+    saveRanges({ platformFeeRanges: [...ranges, { min, max, fee }].sort((a, b) => a.min - b.min) })
     setNewPlatformRange({ min: '', max: '', fee: '' })
-    toast.success('Platform fee range added successfully')
   }
 
   // Delete platform fee range
   const handleDeletePlatformRange = (index) => {
-    const newRanges = feeSettings.platformFeeRanges.filter((_, i) => i !== index)
-    setFeeSettings({
-      ...feeSettings,
-      platformFeeRanges: newRanges
-    })
-    toast.success('Platform fee range deleted successfully')
+    saveRanges({ platformFeeRanges: feeSettings.platformFeeRanges.filter((_, i) => i !== index) })
   }
 
   // Edit platform fee range
@@ -276,13 +261,9 @@ export default function FeeSettings() {
     ranges.push({ min, max, fee })
     ranges.sort((a, b) => a.min - b.min)
 
-    setFeeSettings({
-      ...feeSettings,
-      platformFeeRanges: ranges
-    })
+    saveRanges({ platformFeeRanges: ranges })
     setNewPlatformRange({ min: '', max: '', fee: '' })
     setEditingPlatformRangeIndex(null)
-    toast.success('Platform fee range updated successfully')
   }
 
   // Cancel edit platform range
@@ -317,7 +298,7 @@ export default function FeeSettings() {
               </p>
             </div>
             <Button
-              onClick={handleSaveFeeSettings}
+              onClick={() => handleSaveFeeSettings()}
               disabled={savingFeeSettings || loadingFeeSettings}
               className="bg-green-600 hover:bg-green-700 text-white flex items-center gap-2"
             >

@@ -1930,7 +1930,7 @@ export default function Home() {
 
         {/* Navbar */}
         <motion.div
-          className="relative z-20 pt-7 sm:pt-7 lg:pt-7"
+          className="relative z-30 pt-7 sm:pt-7 lg:pt-7"
           initial={{ opacity: 0, y: -20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, ease: "easeOut" }}
