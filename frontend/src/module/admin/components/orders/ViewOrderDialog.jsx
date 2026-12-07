@@ -971,7 +971,7 @@ export default function ViewOrderDialog({ isOpen, onOpenChange, order: orderProp
               <div className="flex justify-between text-sm">
                 <span className="text-slate-600">Platform Fee</span>
                 <span className="font-medium text-slate-900">
-                  {platformFee > 0 ? `₹${platformFee.toFixed(2)}` : <span className="text-slate-400">₹0.00</span>}
+                  {platformFee > 0 ? `₹${platformFee.toFixed(2)}` : <span className="text-emerald-600">Free</span>}
                 </span>
               </div>
               {tax > 0 && (
