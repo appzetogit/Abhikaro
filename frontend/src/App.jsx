@@ -9,10 +9,12 @@ import Loader from "@/components/Loader"
 import MetaPixel from "@/components/MetaPixel"
 import { restoreModuleSession, isModuleAuthenticated, getModuleToken } from "@/lib/utils/auth.js"
 import { registerFcmToken, registerNativeFcmToken } from "@/lib/fcmService.js"
+import { API_ENDPOINTS } from "@/lib/api/config"
 
 // Lazy Loading Components
 const UserRouter = lazy(() => import("@/module/user/components/UserRouter"))
 const HotelMenuLanding = lazy(() => import("@/module/user/pages/HotelMenuLanding"))
+const PublicLegalPage = lazy(() => import("@/components/PublicLegalPage"))
 
 // Hotel Router
 const HotelRouter = lazy(() => import("@/module/hotel/components/HotelRouter"))
@@ -236,7 +238,9 @@ export default function App() {
               {/* Removed /routes route - Home should be accessed through UserRouter */}
               {/* Restaurant panel moved to the abhikarorestaurant mobile app */}
               <Route path="/restaurant/*" element={<Navigate to="/" replace />} />
-              {/* Delivery panel moved to the abhikarodelivery mobile app */}
+              {/* Delivery panel moved to the abhikarodelivery mobile app; only its legal pages stay public on web */}
+              <Route path="/delivery/legal/terms" element={<PublicLegalPage endpoint={API_ENDPOINTS.ADMIN.DELIVERY_TERMS_PUBLIC} fallbackTitle="Delivery Partner Terms and Conditions" />} />
+              <Route path="/delivery/legal/privacy" element={<PublicLegalPage endpoint={API_ENDPOINTS.ADMIN.DELIVERY_PRIVACY_PUBLIC} fallbackTitle="Delivery Partner Privacy Policy" />} />
               <Route path="/delivery/*" element={<Navigate to="/" replace />} />
 
               {/* Hotel Routes */}
