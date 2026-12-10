@@ -18,6 +18,7 @@ import { calculateRoute } from "../../order/services/routeCalculationService.js"
 import { calculateHaversineDistance, calculateEstimatedEarnings, resolveDeliveryDistanceKm } from "../utils/earningsCalculator.js";
 import mongoose from "mongoose";
 import winston from "winston";
+import { resolveOrderZone, isRiderInZone } from "../../../shared/utils/riderZone.js";
 
 const logger = winston.createLogger({
   level: "info",
@@ -145,12 +146,16 @@ export const getAvailableOrders = asyncHandler(async (req, res) => {
       { "assignmentInfo.expandedDeliveryPartnerIds": delivery._id }
     ];
 
-    const orders = await Order.find(query)
+    let orders = await Order.find(query)
       .sort({ createdAt: -1 })
       .populate("restaurantId", "name slug profileImage address location phone onboarding")
       .populate("userId", "name phone")
       .lean();
     await attachRestaurants(orders);
+
+    // Zone guard: show only orders of the zone this rider is in right now.
+    const inZone = await Promise.all(orders.map(async (o) => isRiderInZone(delivery, await resolveOrderZone(o))));
+    orders = orders.filter((_, i) => inZone[i]);
 
     // Fix restaurant details: Ensure name and address are available at top level
     orders.forEach(order => {
@@ -699,6 +704,12 @@ export const acceptOrder = asyncHandler(async (req, res) => {
         console.log(
           `✅ Order ${order.orderId} is ready and available. Assigning to delivery partner ${currentDeliveryId}.`,
         );
+      }
+
+      // Zone guard: an unassigned order can be taken only by a rider inside its zone.
+      if (!isRiderInZone(delivery, await resolveOrderZone(order))) {
+        console.warn(`🚫 Rider ${currentDeliveryId} is outside the zone of order ${order.orderId}; accept blocked`);
+        return errorResponse(res, 403, "This order is outside your zone.");
       }
 
       // Proceed with assignment (first come first serve)

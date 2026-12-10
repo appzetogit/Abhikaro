@@ -3,6 +3,7 @@ import Delivery from '../../delivery/models/Delivery.js';
 import Restaurant from '../../restaurant/models/Restaurant.js';
 import { calculateHaversineDistance, calculateEstimatedEarnings as sharedCalculateEstimatedEarnings, resolveDeliveryDistanceKm } from '../../delivery/utils/earningsCalculator.js';
 import mongoose from 'mongoose';
+import { resolveOrderZone, filterRiderIdsInZone } from '../../../shared/utils/riderZone.js';
 import winston from 'winston';
 
 // Dynamic import to avoid circular dependency
@@ -452,15 +453,7 @@ export async function notifyDeliveryBoyNewOrder(order, deliveryPartnerId) {
         console.warn(`⚠️ No delivery partners are currently connected to the app!`);
       }
       
-      // Still broadcast to all delivery sockets as fallback
-      console.warn(`⚠️ Broadcasting to all delivery sockets as fallback (in case they connect later)`);
-      deliveryNamespace.emit('new_order', orderNotification);
-      deliveryNamespace.emit('play_notification_sound', {
-        type: 'new_order',
-        orderId: order.orderId,
-        message: `New order assigned: ${order.orderId}`
-      });
-      notificationSent = true;
+      // Never broadcast to all riders (other zones would get it); room emit above + FCM below reach this rider.
     } else {
       console.log(`✅ Successfully found ${socketsInRoom.length} connected socket(s) for delivery partner ${normalizedDeliveryPartnerId}`);
       console.log(`✅ Notification sent to room: ${foundRoom}`);
@@ -527,13 +520,21 @@ export async function notifyMultipleDeliveryBoys(order, deliveryPartnerIds, phas
     }
 
     // Exclude delivery partners who are already handling an active order
-    const filteredIds = await filterOutBusyDeliveryPartners(deliveryPartnerIds, { excludeOrderId: order?._id });
+    const freeIds = await filterOutBusyDeliveryPartners(deliveryPartnerIds, { excludeOrderId: order?._id });
+
+    // ZONE GUARD (every rider request passes here): only riders who are inside the
+    // order's zone right now get it. Unknown zone => nobody.
+    const orderZone = await resolveOrderZone(order);
+    const filteredIds = await filterRiderIdsInZone(freeIds, orderZone);
+    if (filteredIds.length !== freeIds.length) {
+      console.log(`🚫 Zone guard: dropped ${freeIds.length - filteredIds.length} rider(s) outside zone ${orderZone?.name || 'UNKNOWN'} for order ${order?.orderId}`);
+    }
     if (filteredIds.length === 0) {
-      console.log(`🚫 All target delivery partners are busy; skipping notifications for order ${order?.orderId}`);
+      console.log(`🚫 No free in-zone delivery partners; skipping notifications for order ${order?.orderId}`);
       return { success: false, notified: 0 };
     }
-    if (filteredIds.length !== deliveryPartnerIds.length) {
-      console.log(`🚫 Excluding ${deliveryPartnerIds.length - filteredIds.length} busy delivery partners from notification targets`);
+    if (freeIds.length !== deliveryPartnerIds.length) {
+      console.log(`🚫 Excluding ${deliveryPartnerIds.length - freeIds.length} busy delivery partners from notification targets`);
     }
 
     // Server-side auto-resend loop should refresh availability without spamming
@@ -927,9 +928,8 @@ export async function notifyDeliveryBoyOrderReady(order, deliveryPartnerId) {
       notificationSent = true;
       console.log(`✅ Order ready notification sent to delivery partner ${normalizedDeliveryPartnerId} in room ${foundRoom}`);
     } else {
-      // Fallback: broadcast to all delivery sockets
-      console.warn(`⚠️ Delivery partner ${normalizedDeliveryPartnerId} not found in any room, broadcasting to all`);
-      deliveryNamespace.emit('order_ready', orderReadyNotification);
+      // Not connected: emit to his rooms only (never to all riders); FCM below still reaches him.
+      roomVariations.forEach((room) => deliveryNamespace.to(room).emit('order_ready', orderReadyNotification));
       notificationSent = true;
     }
 

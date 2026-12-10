@@ -3,6 +3,7 @@ import Order from '../models/Order.js';
 import Zone from '../../admin/models/Zone.js';
 import Restaurant from '../../restaurant/models/Restaurant.js';
 import mongoose from 'mongoose';
+import { resolveZone, isRiderInZone } from '../../../shared/utils/riderZone.js';
 
 function buildActiveOrderQueryForDeliveryPartnerIds(deliveryPartnerObjectIds) {
   return {
@@ -100,40 +101,12 @@ export async function findNearestDeliveryBoys(
       }
     };
 
-    if (restaurantId) {
-      try {
-        const restaurantIdRaw = restaurantId.toString ? restaurantId.toString() : restaurantId;
-
-        // Zone.restaurantId is a Restaurant ObjectId.
-        // Call sites sometimes pass a Restaurant ObjectId, and sometimes pass a business `restaurantId` string.
-        // Resolve both to a Restaurant ObjectId before looking up Zone.
-        let restaurantObjectId = null;
-        if (mongoose.Types.ObjectId.isValid(restaurantIdRaw) && String(restaurantIdRaw).length === 24) {
-          restaurantObjectId = new mongoose.Types.ObjectId(restaurantIdRaw);
-        } else {
-          const restaurantDoc = await Restaurant.findOne({ restaurantId: restaurantIdRaw })
-            .select('_id')
-            .lean();
-          if (restaurantDoc?._id) {
-            restaurantObjectId = restaurantDoc._id;
-          }
-        }
-
-        if (restaurantObjectId) {
-          zone = await Zone.findOne({
-            restaurantId: restaurantObjectId,
-            isActive: true,
-          }).lean();
-        } else {
-          zone = null;
-        }
-
-        if (zone) {
-          console.log(`✅ Found zone: ${zone.name} (${zone._id}) for restaurant ${restaurantId}`);
-        }
-      } catch (zoneError) {
-        console.warn(`⚠️ Error finding zone:`, zoneError.message);
-      }
+    // Zone = the active zone polygon holding the restaurant (or options.zoneId).
+    // No zone => no rider: never send a request outside its zone.
+    zone = await resolveZone({ zoneId: effectiveOptions?.zoneId, lat: restaurantLat, lng: restaurantLng });
+    if (!zone) {
+      console.warn(`🚫 No active zone for restaurant ${restaurantId} at ${restaurantLat},${restaurantLng}; notifying nobody`);
+      return [];
     }
 
     const deliveryPartners = await Delivery.find(deliveryQuery)
@@ -166,26 +139,8 @@ export async function findNearestDeliveryBoys(
           return null;
         }
 
-        // Automatic mode only (manual assignment removed).
-        // Avoid hard filtering by `partner.zoneId` mismatch.
-        // If a polygon boundary exists, keep that as a safety filter; otherwise distance-only.
-        if (zone) {
-          if (zone.coordinates && zone.coordinates.length >= 3) {
-            const zoneCoords = zone.coordinates;
-            let inside = false;
-            for (let i = 0, j = zoneCoords.length - 1; i < zoneCoords.length; j = i++) {
-              const xi = zoneCoords[i].longitude;
-              const yi = zoneCoords[i].latitude;
-              const xj = zoneCoords[j].longitude;
-              const yj = zoneCoords[j].latitude;
-              const intersect =
-                (yi > lat) !== (yj > lat) &&
-                lng < (xj - xi) * (lat - yi) / (yj - yi) + xi;
-              if (intersect) inside = !inside;
-            }
-            if (!inside) return null;
-          }
-        }
+        // Rider must be inside the order's zone (and in his admin-assigned zone, if set).
+        if (!isRiderInZone(partner, zone)) return null;
 
         const distance = calculateDistance(restaurantLat, restaurantLng, lat, lng);
         return {
@@ -253,36 +208,10 @@ export async function findNearestDeliveryBoy(restaurantLat, restaurantLng, resta
       }
     };
 
-    if (restaurantId) {
-      try {
-        // Try to find zone by restaurantId
-        const restaurantIdObj = restaurantId.toString ? restaurantId.toString() : restaurantId;
-        zone = await Zone.findOne({
-          restaurantId: restaurantIdObj,
-          isActive: true
-        }).lean();
-
-        if (zone) {
-          console.log(`✅ Found zone: ${zone.name} for restaurant ${restaurantId}`);
-          
-          // Option A: Filter by zoneId if Delivery model has zoneId field
-          // Uncomment when zoneId is added to Delivery model
-          // deliveryQuery.zoneId = zone._id;
-
-          // Option B: Filter by geo-spatial query (if zone has boundary)
-          // This is more complex and slower, but works without modifying Delivery model
-          if (zone.boundary && zone.boundary.coordinates) {
-            // For now, we'll use distance-based with zone coordinate check
-            // In production, you can use $geoWithin for better accuracy
-            console.log(`📍 Zone boundary found, will filter by location after distance calculation`);
-          }
-        } else {
-          console.log(`⚠️ No zone found for restaurant ${restaurantId}, using distance-based assignment`);
-        }
-      } catch (zoneError) {
-        console.warn(`⚠️ Error finding zone for restaurant ${restaurantId}:`, zoneError.message);
-        // Continue with distance-based assignment
-      }
+    zone = await resolveZone({ lat: restaurantLat, lng: restaurantLng });
+    if (!zone) {
+      console.warn(`🚫 No active zone for restaurant ${restaurantId} at ${restaurantLat},${restaurantLng}; notifying nobody`);
+      return null;
     }
 
     // Exclude already notified delivery partners
@@ -346,30 +275,8 @@ export async function findNearestDeliveryBoy(restaurantLat, restaurantLng, resta
           return null;
         }
 
-        // Automatic mode only (manual assignment removed).
-        // Do NOT hard-filter by `partner.zoneId` mismatch.
-        // If a polygon boundary exists, keep that as a safety filter; otherwise distance-only.
-        if (zone) {
-          if (zone.coordinates && zone.coordinates.length >= 3) {
-            const zoneCoords = zone.coordinates;
-            let inside = false;
-
-            for (let i = 0, j = zoneCoords.length - 1; i < zoneCoords.length; j = i++) {
-              const xi = zoneCoords[i].longitude;
-              const yi = zoneCoords[i].latitude;
-              const xj = zoneCoords[j].longitude;
-              const yj = zoneCoords[j].latitude;
-
-              const intersect =
-                (yi > lat) !== (yj > lat) &&
-                lng < (xj - xi) * (lat - yi) / (yj - yi) + xi;
-
-              if (intersect) inside = !inside;
-            }
-
-            if (!inside) return null;
-          }
-        }
+        // Rider must be inside the order's zone (and in his admin-assigned zone, if set).
+        if (!isRiderInZone(partner, zone)) return null;
 
         const distance = calculateDistance(restaurantLat, restaurantLng, lat, lng);
         
