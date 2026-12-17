@@ -1,66 +1,28 @@
 import { useState, useMemo, useEffect } from "react"
-import { Search, Trash2, Loader2 } from "lucide-react"
-import { adminAPI, restaurantAPI } from "@/lib/api"
-import apiClient from "@/lib/api"
+import { Search, Trash2, Loader2, ChevronLeft, ChevronRight } from "lucide-react"
+import { adminAPI } from "@/lib/api"
 import { toast } from "sonner"
 
 export default function AddonsList() {
+  const ITEMS_PER_PAGE = 15
+  const [currentPage, setCurrentPage] = useState(1)
   const [searchQuery, setSearchQuery] = useState("")
   const [addons, setAddons] = useState([])
   const [loading, setLoading] = useState(true)
   const [deleting, setDeleting] = useState(false)
 
-  // Fetch all addons from all restaurants
+  // Fetch all addons from all restaurants in one request
   useEffect(() => {
     const fetchAllAddons = async () => {
       try {
         setLoading(true)
-        
-        // First, fetch all restaurants
-        const restaurantsResponse = await adminAPI.getRestaurants({ limit: 1000 })
-        const restaurants = restaurantsResponse?.data?.data?.restaurants || 
-                          restaurantsResponse?.data?.restaurants || 
-                          []
-        
-        if (restaurants.length === 0) {
-          setAddons([])
-          setLoading(false)
-          return
-        }
-
-        // Fetch addons for each restaurant
-        const allAddons = []
-        
-        for (const restaurant of restaurants) {
-          try {
-            const restaurantId = restaurant._id || restaurant.id
-            const addonsResponse = await restaurantAPI.getAddonsByRestaurantId(restaurantId)
-            const restaurantAddons = addonsResponse?.data?.data?.addons || 
-                                    addonsResponse?.data?.addons || 
-                                    []
-            
-            // Map addons with restaurant information
-            restaurantAddons.forEach((addon) => {
-              allAddons.push({
-                id: addon.id || `${restaurantId}-${addon.name}`,
-                _id: addon._id,
-                name: addon.name || "Unnamed Addon",
-                image: addon.image || addon.images?.[0] || "https://via.placeholder.com/40",
-                price: addon.price || 0,
-                description: addon.description || "",
-                isAvailable: addon.isAvailable !== false,
-                approvalStatus: addon.approvalStatus || 'pending',
-                restaurantId: restaurantId,
-                restaurantName: restaurant.name || "Unknown Restaurant",
-                originalAddon: addon // Keep original addon data
-              })
-            })
-          } catch (error) {
-            // Silently skip restaurants that don't have addons or have errors
-            console.warn(`Failed to fetch addons for restaurant ${restaurant._id || restaurant.id}:`, error.message)
-          }
-        }
-        
+        const response = await adminAPI.getMenuCatalog()
+        const allAddons = (response?.data?.data?.addons || []).map((addon) => ({
+          ...addon,
+          id: addon.id || `${addon.restaurantId}-${addon.name}`,
+          name: addon.name || "Unnamed Addon",
+          image: addon.image || "https://via.placeholder.com/40",
+        }))
         setAddons(allAddons)
       } catch (error) {
         console.error("Error fetching addons:", error)
@@ -129,6 +91,20 @@ export default function AddonsList() {
 
     return result
   }, [addons, searchQuery])
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [searchQuery])
+
+  const totalPages = Math.max(1, Math.ceil(filteredAddons.length / ITEMS_PER_PAGE))
+  const safeCurrentPage = Math.min(currentPage, totalPages)
+  const startIndex = (safeCurrentPage - 1) * ITEMS_PER_PAGE
+  const paginatedAddons = filteredAddons.slice(startIndex, startIndex + ITEMS_PER_PAGE)
+
+  const handlePageChange = (nextPage) => {
+    if (nextPage < 1 || nextPage > totalPages) return
+    setCurrentPage(nextPage)
+  }
 
   const handleDelete = async (id) => {
     const addon = addons.find(a => a.id === id)
@@ -246,13 +222,13 @@ export default function AddonsList() {
                   </td>
                 </tr>
               ) : (
-                filteredAddons.map((addon, index) => (
+                paginatedAddons.map((addon, index) => (
                   <tr
                     key={addon.id}
                     className="hover:bg-slate-50 transition-colors"
                   >
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <span className="text-sm font-medium text-slate-700">{index + 1}</span>
+                      <span className="text-sm font-medium text-slate-700">{startIndex + index + 1}</span>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
                       <div className="w-10 h-10 rounded-full overflow-hidden bg-slate-100 flex items-center justify-center">
@@ -307,6 +283,56 @@ export default function AddonsList() {
             </tbody>
           </table>
         </div>
+
+        {/* Pagination */}
+        {filteredAddons.length > 0 && (
+          <div className="flex items-center justify-between px-6 py-4 border-t border-slate-200">
+            <p className="text-sm text-slate-600">
+              Showing {startIndex + 1} to {Math.min(startIndex + ITEMS_PER_PAGE, filteredAddons.length)} of {filteredAddons.length} addons
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => handlePageChange(safeCurrentPage - 1)}
+                disabled={safeCurrentPage === 1}
+                className="px-3 py-1.5 text-sm rounded border border-slate-300 text-slate-600 disabled:opacity-50 disabled:cursor-not-allowed hover:bg-slate-50 inline-flex items-center gap-1"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                Previous
+              </button>
+              {Array.from({ length: Math.min(5, totalPages) }).map((_, idx) => {
+                const pageNum = safeCurrentPage <= 3
+                  ? idx + 1
+                  : safeCurrentPage >= totalPages - 2
+                    ? totalPages - 4 + idx
+                    : safeCurrentPage - 2 + idx
+
+                if (pageNum < 1 || pageNum > totalPages) return null
+
+                return (
+                  <button
+                    key={pageNum}
+                    onClick={() => handlePageChange(pageNum)}
+                    className={`px-3 py-1.5 text-sm rounded border ${
+                      safeCurrentPage === pageNum
+                        ? "bg-blue-600 border-blue-600 text-white"
+                        : "border-slate-300 text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    {pageNum}
+                  </button>
+                )
+              })}
+              <button
+                onClick={() => handlePageChange(safeCurrentPage + 1)}
+                disabled={safeCurrentPage === totalPages}
+                className="px-3 py-1.5 text-sm rounded border border-slate-300 text-slate-600 disabled:opacity-50 disabled:cursor-not-allowed hover:bg-slate-50 inline-flex items-center gap-1"
+              >
+                Next
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )

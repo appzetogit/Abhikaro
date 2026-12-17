@@ -2,6 +2,9 @@ import { asyncHandler } from '../../../shared/middleware/asyncHandler.js';
 import { successResponse, errorResponse } from '../../../shared/utils/response.js';
 import Menu from '../../restaurant/models/Menu.js';
 import Restaurant from '../../restaurant/models/Restaurant.js';
+import RestaurantCommission, { markupMenu, applyMarkup } from '../models/RestaurantCommission.js';
+import { invalidateCachePattern } from '../../../shared/utils/cache.js';
+import mongoose from 'mongoose';
 import winston from 'winston';
 
 const logger = winston.createLogger({
@@ -13,6 +16,161 @@ const logger = winston.createLogger({
     })
   ]
 });
+
+const listedRestaurants = { isDeleted: { $ne: true }, approvedAt: { $exists: true, $ne: null } };
+const restaurantName = (r) => r.onboarding?.step1?.restaurantName || r.name || 'Unknown Restaurant';
+const allItems = (menu) => (menu?.sections || []).flatMap((s) => [
+  ...(s.items || []).map((item) => ({ item, section: s })),
+  ...(s.subsections || []).flatMap((ss) => (ss.items || []).map((item) => ({ item, section: s }))),
+]);
+
+/**
+ * All live addons across restaurants in one query (admin Addons list)
+ * GET /api/admin/menu-catalog
+ * Same filters + customer (marked-up) prices as the public per-restaurant addons endpoint.
+ */
+export const getMenuCatalog = asyncHandler(async (req, res) => {
+  const restaurants = await Restaurant.find(listedRestaurants).select('name').lean();
+  const byId = new Map(restaurants.map((r) => [String(r._id), r]));
+
+  const menus = await Menu.find({ restaurant: { $in: restaurants.map((r) => r._id) } })
+    .select('restaurant addons')
+    .lean();
+  const pctMap = await RestaurantCommission.getMarkupPercentMap(menus.map((m) => m.restaurant));
+
+  const addons = [];
+  for (const raw of menus) {
+    const r = byId.get(String(raw.restaurant));
+    const menu = markupMenu(raw, pctMap.get(String(raw.restaurant)));
+    for (const a of menu.addons || []) {
+      if (a.approvalStatus !== 'approved' || a.isAvailable === false) continue;
+      addons.push({
+        id: a.id, _id: a._id, name: a.name, image: a.image || a.images?.[0] || '',
+        price: a.price || 0, description: a.description || '', restaurantId: String(r._id), restaurantName: r.name || 'Unknown Restaurant',
+      });
+    }
+  }
+
+  return successResponse(res, 200, 'Menu catalog retrieved successfully', { addons });
+});
+
+/**
+ * Restaurants for the admin Foods dropdown, with their admin markup % and item count
+ * GET /api/admin/menu-catalog/restaurants
+ */
+export const getCatalogRestaurants = asyncHandler(async (req, res) => {
+  const restaurants = await Restaurant.find(listedRestaurants)
+    .select('name isActive onboarding.step1.restaurantName')
+    .lean();
+  const ids = restaurants.map((r) => r._id);
+  const [counts, pctMap] = await Promise.all([
+    Menu.find({ restaurant: { $in: ids } }).select('restaurant sections.items.id sections.subsections.items.id').lean(),
+    RestaurantCommission.getMarkupPercentMap(ids),
+  ]);
+  const countById = new Map(counts.map((m) => [String(m.restaurant), allItems(m).length]));
+
+  const list = restaurants
+    .map((r) => ({
+      _id: String(r._id),
+      name: restaurantName(r),
+      isActive: r.isActive !== false,
+      markupPercent: pctMap.get(String(r._id)) || 0,
+      itemCount: countById.get(String(r._id)) || 0,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  return successResponse(res, 200, 'Restaurants retrieved successfully', { restaurants: list });
+});
+
+const loadRestaurantMenu = async (id) => {
+  if (!mongoose.Types.ObjectId.isValid(id)) return {};
+  const restaurant = await Restaurant.findOne({ _id: id, ...listedRestaurants })
+    .select('name restaurantId slug onboarding.step1.restaurantName')
+    .lean();
+  if (!restaurant) return {};
+  const pct = await RestaurantCommission.getMarkupPercent(restaurant._id);
+  return { restaurant, pct };
+};
+
+const catalogItems = (menu, pct) => allItems(menu).map(({ item, section }) => ({
+  id: item.id,
+  name: item.name,
+  image: item.image || item.images?.[0] || '',
+  sectionName: section.name || '',
+  price: Number(item.price) || 0, // restaurant's own price (what the bulk % changes)
+  customerPrice: applyMarkup(Number(item.price) || 0, pct), // what customers pay
+  isAvailable: item.isAvailable !== false,
+  approvalStatus: item.approvalStatus || 'approved',
+}));
+
+/**
+ * Every item of one restaurant's menu (any status), restaurant price + customer price
+ * GET /api/admin/menu-catalog/restaurants/:id
+ */
+export const getCatalogRestaurantMenu = asyncHandler(async (req, res) => {
+  const { restaurant, pct } = await loadRestaurantMenu(req.params.id);
+  if (!restaurant) return errorResponse(res, 404, 'Restaurant not found');
+  const menu = await Menu.findOne({ restaurant: restaurant._id }).select('sections').lean();
+  return successResponse(res, 200, 'Menu retrieved successfully', {
+    restaurant: { _id: String(restaurant._id), name: restaurantName(restaurant), markupPercent: pct },
+    items: catalogItems(menu, pct),
+  });
+});
+
+// Whole rupees on purpose: removeMarkup() is exact only for whole-rupee restaurant prices.
+export const scalePrice = (value, factor) => {
+  const n = Number(value);
+  return n > 0 ? Math.max(1, Math.round(n * factor)) : value;
+};
+
+/**
+ * Shift every item price of one restaurant's menu by its commission %. Commission % itself stays.
+ * remove: price / (1 + pct) → customer pays the old restaurant price (₹100 at 30% → ₹77, customer ₹100)
+ * add:    price × (1 + pct) → reverses remove (₹77 → ₹100, customer ₹130)
+ * POST /api/admin/menu-catalog/restaurants/:id/remove-commission | add-commission
+ * Only the live menu changes: past orders keep their own item prices (Order.items.price /
+ * restaurantPrice), so old settlements and finance numbers are untouched.
+ * Not idempotent: each run shifts prices again.
+ */
+const shiftMenuPricesByCommission = (mode) => asyncHandler(async (req, res) => {
+  const { restaurant, pct } = await loadRestaurantMenu(req.params.id);
+  if (!restaurant) return errorResponse(res, 404, 'Restaurant not found');
+  if (!(pct > 0)) return errorResponse(res, 400, 'This restaurant has no commission set');
+  const menu = await Menu.findOne({ restaurant: restaurant._id });
+  if (!menu) return errorResponse(res, 404, 'Menu not found');
+
+  const factor = mode === 'add' ? 1 + pct / 100 : 1 / (1 + pct / 100);
+  const entries = allItems(menu);
+  for (const { item } of entries) {
+    item.price = scalePrice(item.price, factor);
+    if (item.originalPrice > 0) item.originalPrice = scalePrice(item.originalPrice, factor);
+    // Same fields markupItem() treats as prices
+    if (item.discountType === 'Fixed' && item.discountAmount > 0) item.discountAmount = scalePrice(item.discountAmount, factor);
+    for (const v of item.variations || []) v.price = scalePrice(v.price, factor);
+  }
+  menu.markModified('sections');
+  await menu.save();
+
+  // Public menu is cached under whichever id the client used (_id, restaurantId or slug)
+  await Promise.all(
+    [restaurant._id, restaurant.restaurantId, restaurant.slug]
+      .filter(Boolean)
+      .map((key) => invalidateCachePattern(`menu:${key}*`)),
+  );
+
+  logger.info(`Admin ${mode === 'add' ? 'added' : 'removed'} ${pct}% commission to menu prices for restaurant ${restaurant._id}`, {
+    adminId: String(req.user?._id || ''),
+    items: entries.length,
+  });
+
+  return successResponse(res, 200, `Prices updated for ${entries.length} items`, {
+    updated: entries.length,
+    items: catalogItems(menu.toObject(), pct),
+  });
+});
+
+export const removeCommissionFromMenuPrices = shiftMenuPricesByCommission('remove');
+export const addCommissionToMenuPrices = shiftMenuPricesByCommission('add');
 
 /**
  * Get all pending food approval requests

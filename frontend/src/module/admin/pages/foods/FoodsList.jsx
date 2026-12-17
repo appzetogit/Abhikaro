@@ -5,109 +5,89 @@ import apiClient from "@/lib/api"
 import { toast } from "sonner"
 
 export default function FoodsList() {
-  const ITEMS_PER_PAGE = 50
+  const ITEMS_PER_PAGE = 15
   const [searchQuery, setSearchQuery] = useState("")
+  const [restaurants, setRestaurants] = useState([])
+  const [restaurantId, setRestaurantId] = useState("")
   const [foods, setFoods] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [currentPage, setCurrentPage] = useState(1)
+  const [applying, setApplying] = useState(false)
 
-  // Fetch all foods from all restaurants
+  const selectedRestaurant = restaurants.find((r) => r._id === restaurantId)
+  const markupPercent = selectedRestaurant?.markupPercent || 0
+
+  const toFoods = (items) =>
+    (items || []).map((item) => ({
+      ...item,
+      name: item.name || "Unnamed Item",
+      image: item.image || "https://via.placeholder.com/40",
+      restaurantId,
+      restaurantName: selectedRestaurant?.name,
+    }))
+
   useEffect(() => {
-    const fetchAllFoods = async () => {
-      try {
-        setLoading(true)
-        
-        // First, fetch all restaurants (active + inactive) so we can show foods from all menus
-        const restaurantsResponse = await adminAPI.getRestaurants({ limit: 1000, status: "all" })
-        const restaurants = restaurantsResponse?.data?.data?.restaurants || 
-                          restaurantsResponse?.data?.restaurants || 
-                          []
-        
-        if (restaurants.length === 0) {
-          setFoods([])
-          setLoading(false)
-          return
-        }
-
-        // Fetch menu for each restaurant and extract all food items
-        const allFoods = []
-        
-        for (const restaurant of restaurants) {
-          try {
-            const restaurantId = restaurant._id || restaurant.id
-            const menuResponse = await restaurantAPI.getMenuByRestaurantId(restaurantId)
-            const menu = menuResponse?.data?.data?.menu || menuResponse?.data?.menu
-            
-            if (menu && menu.sections) {
-              // Extract items from sections and subsections
-              menu.sections.forEach((section) => {
-                // Items directly in section
-                if (section.items && Array.isArray(section.items)) {
-                  section.items.forEach((item) => {
-                    allFoods.push({
-                      id: item.id || `${restaurantId}-${section.id}-${item.name}`,
-                      _id: item._id,
-                      name: item.name || "Unnamed Item",
-                      image: item.image || item.images?.[0] || "https://via.placeholder.com/40",
-                      priority: "Normal", // Default priority
-                      status: item.isAvailable !== false && item.approvalStatus !== 'rejected',
-                      restaurantId: restaurantId,
-                      restaurantName: restaurant.onboarding?.step1?.restaurantName || restaurant.name || "Unknown Restaurant",
-                      sectionName: section.name || "Unknown Section",
-                      price: item.price || 0,
-                      foodType: item.foodType || "Non-Veg",
-                      approvalStatus: item.approvalStatus || 'pending',
-                      originalItem: item // Keep original item data
-                    })
-                  })
-                }
-                
-                // Items in subsections
-                if (section.subsections && Array.isArray(section.subsections)) {
-                  section.subsections.forEach((subsection) => {
-                    if (subsection.items && Array.isArray(subsection.items)) {
-                      subsection.items.forEach((item) => {
-                        allFoods.push({
-                          id: item.id || `${restaurantId}-${section.id}-${subsection.id}-${item.name}`,
-                          _id: item._id,
-                          name: item.name || "Unnamed Item",
-                          image: item.image || item.images?.[0] || "https://via.placeholder.com/40",
-                          priority: "Normal", // Default priority
-                          status: item.isAvailable !== false && item.approvalStatus !== 'rejected',
-                          restaurantId: restaurantId,
-                          restaurantName: restaurant.onboarding?.step1?.restaurantName || restaurant.name || "Unknown Restaurant",
-                          sectionName: section.name || "Unknown Section",
-                          subsectionName: subsection.name || "Unknown Subsection",
-                          price: item.price || 0,
-                          foodType: item.foodType || "Non-Veg",
-                          approvalStatus: item.approvalStatus || 'pending',
-                          originalItem: item // Keep original item data
-                        })
-                      })
-                    }
-                  })
-                }
-              })
-            }
-          } catch (error) {
-            // Silently skip restaurants that don't have menus or have errors
-            console.warn(`Failed to fetch menu for restaurant ${restaurant._id || restaurant.id}:`, error.message)
-          }
-        }
-        
-        setFoods(allFoods)
-      } catch (error) {
-        console.error("Error fetching foods:", error)
-        toast.error("Failed to load foods from restaurants")
-        setFoods([])
-      } finally {
-        setLoading(false)
-      }
-    }
-
-    fetchAllFoods()
+    adminAPI
+      .getCatalogRestaurants()
+      .then((res) => setRestaurants(res?.data?.data?.restaurants || []))
+      .catch(() => toast.error("Failed to load restaurants"))
   }, [])
+
+  // Load the selected restaurant's full menu
+  useEffect(() => {
+    setFoods([])
+    setSearchQuery("")
+    setCurrentPage(1)
+    setLoading(false)
+    if (!restaurantId) return
+    let cancelled = false
+    setLoading(true)
+    adminAPI
+      .getCatalogRestaurantMenu(restaurantId)
+      .then((res) => {
+        if (!cancelled) setFoods(toFoods(res?.data?.data?.items))
+      })
+      .catch(() => toast.error("Failed to load menu"))
+      .finally(() => !cancelled && setLoading(false))
+    return () => {
+      cancelled = true
+    }
+  }, [restaurantId])
+
+  // Same math as backend: restaurant price ÷ or × (1 + commission%), whole rupees, never below ₹1
+  const k = 1 + markupPercent / 100
+  const shift = (price, mode) => (price > 0 ? Math.max(1, Math.round(mode === "add" ? price * k : price / k)) : price)
+  const withMarkup = (price) => (price > 0 && markupPercent > 0 ? Math.round(price * k) : price)
+  const colCount = 6
+
+  const handleShiftCommission = async (mode) => {
+    if (!selectedRestaurant || !(markupPercent > 0)) return
+    const sample = foods.find((f) => f.price > 0)
+    const example = sample
+      ? `\n\nExample: ${sample.name}\nCustomer price ₹${sample.customerPrice} → ₹${withMarkup(shift(sample.price, mode))}\nRestaurant price ₹${sample.price} → ₹${shift(sample.price, mode)}`
+      : ""
+    const action = mode === "add" ? `Add ${markupPercent}% to` : `Remove ${markupPercent}% from`
+    if (
+      !window.confirm(
+        `${action} the price of ALL ${foods.length} items of "${selectedRestaurant.name}"?${example}\n\nCommission stays ${markupPercent}%. Only new orders are affected.\nEach click changes prices again — click only once.`,
+      )
+    ) {
+      return
+    }
+    try {
+      setApplying(true)
+      const res = await (mode === "add"
+        ? adminAPI.addRestaurantMenuCommission(restaurantId)
+        : adminAPI.removeRestaurantMenuCommission(restaurantId))
+      setFoods(toFoods(res?.data?.data?.items))
+      toast.success(res?.data?.message || "Prices updated")
+    } catch (error) {
+      toast.error(error?.response?.data?.message || "Failed to update prices")
+    } finally {
+      setApplying(false)
+    }
+  }
 
   // Format ID to FOOD format (e.g., FOOD519399)
   const formatFoodId = (id) => {
@@ -296,18 +276,62 @@ export default function FoodsList() {
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
+            <select
+              value={restaurantId}
+              onChange={(e) => setRestaurantId(e.target.value)}
+              className="px-3 py-2.5 min-w-[260px] max-w-full text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-slate-400"
+            >
+              <option value="">Select restaurant</option>
+              {restaurants.map((r) => (
+                <option key={r._id} value={r._id}>
+                  {r.name} — {r.markupPercent}% commission · {r.itemCount} items{r.isActive ? "" : " (inactive)"}
+                </option>
+              ))}
+            </select>
             <div className="relative flex-1 sm:flex-initial min-w-[200px]">
               <input
                 type="text"
                 placeholder="Ex : Foods"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-10 pr-4 py-2.5 w-full text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-slate-400 focus:border-slate-400"
+                disabled={!restaurantId}
+                className="pl-10 pr-4 py-2.5 w-full text-sm rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-slate-400 focus:border-slate-400 disabled:bg-slate-50"
               />
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
             </div>
           </div>
         </div>
+
+        {selectedRestaurant && (
+          <div className="mt-5 pt-5 border-t border-slate-200 flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+            <div className="text-sm text-slate-600">
+              <p>
+                <span className="font-semibold text-slate-900">{selectedRestaurant.name}</span> · Commission (markup):{" "}
+                <span className="font-semibold text-slate-900">{markupPercent}%</span>
+              </p>
+              <p className="text-xs text-slate-500 mt-1">
+                Remove: customers pay the old restaurant price (₹100 + {markupPercent || 30}% = ₹{Math.round(100 * (1 + (markupPercent || 30) / 100))} → ₹100). Add: raises prices by {markupPercent || 30}% (undoes a remove). Commission % stays the same. Past orders and settlements are not changed.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                onClick={() => handleShiftCommission("remove")}
+                disabled={!(markupPercent > 0) || applying || loading || foods.length === 0}
+                className="px-4 py-2.5 text-sm font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2 whitespace-nowrap"
+              >
+                {applying && <Loader2 className="w-4 h-4 animate-spin" />}
+                Remove {markupPercent}% from all prices
+              </button>
+              <button
+                onClick={() => handleShiftCommission("add")}
+                disabled={!(markupPercent > 0) || applying || loading || foods.length === 0}
+                className="px-4 py-2.5 text-sm font-semibold rounded-lg border border-blue-600 text-blue-700 bg-white hover:bg-blue-50 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2 whitespace-nowrap"
+              >
+                Add {markupPercent}% to all prices
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Table */}
@@ -326,7 +350,10 @@ export default function FoodsList() {
                   Title
                 </th>
                 <th className="px-6 py-4 text-left text-[10px] font-bold text-slate-700 uppercase tracking-wider">
-                  Price
+                  Restaurant Price
+                </th>
+                <th className="px-6 py-4 text-left text-[10px] font-bold text-slate-700 uppercase tracking-wider">
+                  Customer Price
                 </th>
                 <th className="px-6 py-4 text-center text-[10px] font-bold text-slate-700 uppercase tracking-wider">
                   Action
@@ -334,18 +361,25 @@ export default function FoodsList() {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-slate-100">
-              {loading ? (
+              {!restaurantId ? (
                 <tr>
-                  <td colSpan={5} className="px-6 py-20 text-center">
+                  <td colSpan={colCount} className="px-6 py-20 text-center">
+                    <p className="text-lg font-semibold text-slate-700 mb-1">Select a restaurant</p>
+                    <p className="text-sm text-slate-500">Choose a restaurant from the dropdown above to see its menu</p>
+                  </td>
+                </tr>
+              ) : loading ? (
+                <tr>
+                  <td colSpan={colCount} className="px-6 py-20 text-center">
                     <div className="flex flex-col items-center justify-center">
                       <Loader2 className="w-8 h-8 animate-spin text-blue-600 mb-2" />
-                      <p className="text-sm text-slate-500">Loading foods from restaurants...</p>
+                      <p className="text-sm text-slate-500">Loading menu...</p>
                     </div>
                   </td>
                 </tr>
               ) : filteredFoods.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-6 py-20 text-center">
+                  <td colSpan={colCount} className="px-6 py-20 text-center">
                     <div className="flex flex-col items-center justify-center">
                       <p className="text-lg font-semibold text-slate-700 mb-1">No Data Found</p>
                       <p className="text-sm text-slate-500">No food items match your search</p>
@@ -377,17 +411,22 @@ export default function FoodsList() {
                       <div className="flex flex-col">
                         <span className="text-sm font-medium text-slate-900">{food.name}</span>
                         <span className="text-xs text-slate-500">ID #{formatFoodId(food.id)}</span>
-                        {food.restaurantName && (
-                          <span className="text-xs text-slate-400 mt-0.5">
-                            {food.restaurantName}
-                          </span>
-                        )}
+                        <span className="text-xs text-slate-400 mt-0.5">
+                          {food.sectionName}
+                          {!food.isAvailable && <span className="ml-2 text-amber-600">Unavailable</span>}
+                          {food.approvalStatus !== "approved" && (
+                            <span className="ml-2 text-amber-600 capitalize">{food.approvalStatus}</span>
+                          )}
+                        </span>
                       </div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
                       <span className="text-sm font-semibold text-slate-800">
                         {formatPrice(food.price)}
                       </span>
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      <span className="text-sm text-slate-600">{formatPrice(food.customerPrice)}</span>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-center">
                       <button

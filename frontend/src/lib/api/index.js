@@ -2512,6 +2512,13 @@ export const adminAPI = {
   getPendingFoodApprovals: (params = {}) => {
     return apiClient.get(API_ENDPOINTS.ADMIN.FOOD_APPROVALS, { params });
   },
+  getMenuCatalog: () => apiClient.get("/admin/menu-catalog"),
+  getCatalogRestaurants: () => apiClient.get("/admin/menu-catalog/restaurants"),
+  getCatalogRestaurantMenu: (id) => apiClient.get(`/admin/menu-catalog/restaurants/${id}`),
+  removeRestaurantMenuCommission: (id) =>
+    apiClient.post(`/admin/menu-catalog/restaurants/${id}/remove-commission`),
+  addRestaurantMenuCommission: (id) =>
+    apiClient.post(`/admin/menu-catalog/restaurants/${id}/add-commission`),
 
   approveFoodItem: (id) => {
     return apiClient.post(
