@@ -2517,8 +2517,8 @@ export const adminAPI = {
   getCatalogRestaurantMenu: (id) => apiClient.get(`/admin/menu-catalog/restaurants/${id}`),
   removeRestaurantMenuCommission: (id) =>
     apiClient.post(`/admin/menu-catalog/restaurants/${id}/remove-commission`),
-  addRestaurantMenuCommission: (id) =>
-    apiClient.post(`/admin/menu-catalog/restaurants/${id}/add-commission`),
+  revertRestaurantMenuCommission: (id) =>
+    apiClient.post(`/admin/menu-catalog/restaurants/${id}/revert-commission`),
 
   approveFoodItem: (id) => {
     return apiClient.post(

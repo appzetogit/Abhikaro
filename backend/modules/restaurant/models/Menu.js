@@ -99,6 +99,8 @@ const menuSchema = new mongoose.Schema({
   sections: { type: [menuSectionSchema], default: [] },
   addons: { type: [addonSchema], default: [] }, // Add-ons array
   isActive: { type: Boolean, default: true },
+  // Item prices from before the admin "Remove commission %" (see foodApprovalController). Present = can be reverted.
+  priceBackup: { type: mongoose.Schema.Types.Mixed, select: false },
 }, {
   timestamps: true,
 });

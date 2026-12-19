@@ -14,6 +14,7 @@ export default function FoodsList() {
   const [deleting, setDeleting] = useState(false)
   const [currentPage, setCurrentPage] = useState(1)
   const [applying, setApplying] = useState(false)
+  const [canRevert, setCanRevert] = useState(false) // commission removed earlier, old prices saved
 
   const selectedRestaurant = restaurants.find((r) => r._id === restaurantId)
   const markupPercent = selectedRestaurant?.markupPercent || 0
@@ -40,13 +41,16 @@ export default function FoodsList() {
     setSearchQuery("")
     setCurrentPage(1)
     setLoading(false)
+    setCanRevert(false)
     if (!restaurantId) return
     let cancelled = false
     setLoading(true)
     adminAPI
       .getCatalogRestaurantMenu(restaurantId)
       .then((res) => {
-        if (!cancelled) setFoods(toFoods(res?.data?.data?.items))
+        if (cancelled) return
+        setFoods(toFoods(res?.data?.data?.items))
+        setCanRevert(!!res?.data?.data?.canRevert)
       })
       .catch(() => toast.error("Failed to load menu"))
       .finally(() => !cancelled && setLoading(false))
@@ -55,32 +59,29 @@ export default function FoodsList() {
     }
   }, [restaurantId])
 
-  // Same math as backend: restaurant price ÷ or × (1 + commission%), whole rupees, never below ₹1
-  const k = 1 + markupPercent / 100
-  const shift = (price, mode) => (price > 0 ? Math.max(1, Math.round(mode === "add" ? price * k : price / k)) : price)
-  const withMarkup = (price) => (price > 0 && markupPercent > 0 ? Math.round(price * k) : price)
+  // Same math as backend reducePrice: restaurant price − commission%, whole rupees, never below ₹1
+  const reduced = (price) => (price > 0 ? Math.max(1, Math.round((price * (100 - markupPercent)) / 100)) : price)
+  const withMarkup = (price) => (price > 0 && markupPercent > 0 ? Math.round(price * (1 + markupPercent / 100)) : price)
   const colCount = 6
 
-  const handleShiftCommission = async (mode) => {
-    if (!selectedRestaurant || !(markupPercent > 0)) return
+  const handlePriceChange = async (mode) => {
+    if (!selectedRestaurant) return
     const sample = foods.find((f) => f.price > 0)
     const example = sample
-      ? `\n\nExample: ${sample.name}\nCustomer price ₹${sample.customerPrice} → ₹${withMarkup(shift(sample.price, mode))}\nRestaurant price ₹${sample.price} → ₹${shift(sample.price, mode)}`
+      ? `\n\nExample: ${sample.name}\nCustomer price ₹${sample.customerPrice} → ₹${withMarkup(reduced(sample.price))}\nRestaurant price ₹${sample.price} → ₹${reduced(sample.price)}`
       : ""
-    const action = mode === "add" ? `Add ${markupPercent}% to` : `Remove ${markupPercent}% from`
-    if (
-      !window.confirm(
-        `${action} the price of ALL ${foods.length} items of "${selectedRestaurant.name}"?${example}\n\nCommission stays ${markupPercent}%. Only new orders are affected.\nEach click changes prices again — click only once.`,
-      )
-    ) {
-      return
-    }
+    const question =
+      mode === "revert"
+        ? `Put back the old prices of "${selectedRestaurant.name}" (from before the commission was removed)?\n\nItems whose price was edited after that keep their current price.`
+        : `Remove ${markupPercent}% from the price of ALL ${foods.length} items of "${selectedRestaurant.name}"?${example}\n\nCommission stays ${markupPercent}%. Only new orders are affected. You can revert this later.`
+    if (!window.confirm(question)) return
     try {
       setApplying(true)
-      const res = await (mode === "add"
-        ? adminAPI.addRestaurantMenuCommission(restaurantId)
+      const res = await (mode === "revert"
+        ? adminAPI.revertRestaurantMenuCommission(restaurantId)
         : adminAPI.removeRestaurantMenuCommission(restaurantId))
       setFoods(toFoods(res?.data?.data?.items))
+      setCanRevert(!!res?.data?.data?.canRevert)
       toast.success(res?.data?.message || "Prices updated")
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to update prices")
@@ -303,31 +304,28 @@ export default function FoodsList() {
         </div>
 
         {selectedRestaurant && (
-          <div className="mt-5 pt-5 border-t border-slate-200 flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+          <div className="mt-5 pt-5 border-t border-slate-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
             <div className="text-sm text-slate-600">
               <p>
                 <span className="font-semibold text-slate-900">{selectedRestaurant.name}</span> · Commission (markup):{" "}
                 <span className="font-semibold text-slate-900">{markupPercent}%</span>
               </p>
-              <p className="text-xs text-slate-500 mt-1">
-                Remove: customers pay the old restaurant price (₹100 + {markupPercent || 30}% = ₹{Math.round(100 * (1 + (markupPercent || 30) / 100))} → ₹100). Add: raises prices by {markupPercent || 30}% (undoes a remove). Commission % stays the same. Past orders and settlements are not changed.
-              </p>
             </div>
             <div className="flex items-center gap-2 flex-wrap">
               <button
-                onClick={() => handleShiftCommission("remove")}
-                disabled={!(markupPercent > 0) || applying || loading || foods.length === 0}
+                onClick={() => handlePriceChange("remove")}
+                disabled={canRevert || !(markupPercent > 0) || applying || loading || foods.length === 0}
                 className="px-4 py-2.5 text-sm font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2 whitespace-nowrap"
               >
                 {applying && <Loader2 className="w-4 h-4 animate-spin" />}
                 Remove {markupPercent}% from all prices
               </button>
               <button
-                onClick={() => handleShiftCommission("add")}
-                disabled={!(markupPercent > 0) || applying || loading || foods.length === 0}
+                onClick={() => handlePriceChange("revert")}
+                disabled={!canRevert || applying || loading || foods.length === 0}
                 className="px-4 py-2.5 text-sm font-semibold rounded-lg border border-blue-600 text-blue-700 bg-white hover:bg-blue-50 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2 whitespace-nowrap"
               >
-                Add {markupPercent}% to all prices
+                Revert to old prices
               </button>
             </div>
           </div>

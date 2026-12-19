@@ -4,6 +4,7 @@ import RestaurantCommission, {
   applyMarkup, removeMarkup, markupShare, markupMenu, markupPercentOf, DEFAULT_MARKUP_PERCENT,
 } from "../../modules/admin/models/RestaurantCommission.js";
 import { findUnderpricedItem } from "../../modules/order/services/orderPricingGuard.js";
+import { reducePrice, reduceItemPrices, revertPrices } from "../../modules/admin/controllers/foodApprovalController.js";
 
 // ₹100 at 20% → customer ₹120, admin ₹20, restaurant ₹100
 assert.equal(applyMarkup(100, 20), 120);
@@ -65,6 +66,31 @@ assert.equal(menu.sections[0].items[0].price, 100, "raw menu must not be mutated
 // price guard on the marked-up menu rejects restaurant-price orders, accepts customer price
 assert.ok(findUnderpricedItem([{ itemId: "b", price: 50, quantity: 1 }], m));
 assert.equal(findUnderpricedItem([{ itemId: "b", price: 60, quantity: 1 }], m), null);
+
+// admin Foods list "Remove %": straight pct% off the restaurant price (not ÷ 1.3)
+assert.deepEqual([120, 156, 179, 276].map((p) => reducePrice(p, 30)), [84, 109, 125, 193]);
+assert.equal(reducePrice(45, 30), 32, "31.5 rounds up, no float drift");
+assert.equal(reducePrice(1, 90), 1, "never below ₹1");
+assert.equal(reducePrice(0, 30), 0);
+
+// "Revert" gives back the exact old prices, incl. duplicate item ids; later edits and new items are kept
+const live = [
+  { id: "a", price: 121, originalPrice: 150, discountType: "Fixed", discountAmount: 29, variations: [{ id: "s", price: 77 }, { id: "l", price: 133 }] },
+  { id: "dup", price: 14, originalPrice: null, discountAmount: 0 },
+  { id: "dup", price: 99, originalPrice: null, discountAmount: 0 },
+  { id: "edited", price: 200, originalPrice: null, discountAmount: 0 },
+];
+const before = structuredClone(live);
+const backup = JSON.parse(JSON.stringify(reduceItemPrices(live, 30))); // as stored in Mongo
+assert.deepEqual(live.map((i) => i.price), [85, 10, 69, 140]);
+const untouched = structuredClone(live);
+assert.equal(revertPrices(untouched, backup), 4);
+assert.deepEqual(untouched, before);
+live[3].price = 180;
+live.splice(1, 1); // one duplicate deleted: the other must still get its own price
+live.push({ id: "new", price: 50 });
+assert.equal(revertPrices(live, backup), 2);
+assert.deepEqual(live.map((i) => i.price), [121, 99, 180, 50]);
 
 console.log("restaurant-markup-commission: all checks passed");
 process.exit(0);

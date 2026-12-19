@@ -178,7 +178,7 @@ import {
   getCatalogRestaurants,
   getCatalogRestaurantMenu,
   removeCommissionFromMenuPrices,
-  addCommissionToMenuPrices,
+  revertMenuPrices,
 } from "../controllers/foodApprovalController.js";
 import {
   getAllComplaints,
@@ -800,7 +800,7 @@ router.get("/menu-catalog", getMenuCatalog);
 router.get("/menu-catalog/restaurants", requirePermissions("page.foods_list"), getCatalogRestaurants);
 router.get("/menu-catalog/restaurants/:id", requirePermissions("page.foods_list"), getCatalogRestaurantMenu);
 router.post("/menu-catalog/restaurants/:id/remove-commission", requirePermissions("page.foods_list"), removeCommissionFromMenuPrices);
-router.post("/menu-catalog/restaurants/:id/add-commission", requirePermissions("page.foods_list"), addCommissionToMenuPrices);
+router.post("/menu-catalog/restaurants/:id/revert-commission", requirePermissions("page.foods_list"), revertMenuPrices);
 router.post("/food-approvals/:id/approve", approveFoodItem);
 router.post("/food-approvals/:id/reject", rejectFoodItem);
 

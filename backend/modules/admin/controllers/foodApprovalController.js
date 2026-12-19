@@ -110,43 +110,87 @@ const catalogItems = (menu, pct) => allItems(menu).map(({ item, section }) => ({
 export const getCatalogRestaurantMenu = asyncHandler(async (req, res) => {
   const { restaurant, pct } = await loadRestaurantMenu(req.params.id);
   if (!restaurant) return errorResponse(res, 404, 'Restaurant not found');
-  const menu = await Menu.findOne({ restaurant: restaurant._id }).select('sections').lean();
+  const menu = await Menu.findOne({ restaurant: restaurant._id }).select('sections priceBackup').lean();
   return successResponse(res, 200, 'Menu retrieved successfully', {
+    canRevert: !!menu?.priceBackup,
     restaurant: { _id: String(restaurant._id), name: restaurantName(restaurant), markupPercent: pct },
     items: catalogItems(menu, pct),
   });
 });
 
-// Whole rupees on purpose: removeMarkup() is exact only for whole-rupee restaurant prices.
-export const scalePrice = (value, factor) => {
+// price − pct% (₹120 at 30% → ₹84). Whole rupees: removeMarkup() is exact only for whole-rupee restaurant prices.
+export const reducePrice = (value, pct) => {
   const n = Number(value);
-  return n > 0 ? Math.max(1, Math.round(n * factor)) : value;
+  return n > 0 ? Math.max(1, Math.round((n * (100 - pct)) / 100)) : value;
+};
+
+const PRICE_FIELDS = ['price', 'originalPrice', 'discountAmount'];
+const pricesOf = (item) => ({
+  price: item.price,
+  originalPrice: item.originalPrice,
+  discountAmount: item.discountAmount,
+  variations: (item.variations || []).map((v) => ({ id: v.id, price: v.price })),
+});
+
+// Reduces every item in place; returns the backup revertPrices() needs.
+export const reduceItemPrices = (items, pct) => items.map((item) => {
+  const from = pricesOf(item);
+  item.price = reducePrice(item.price, pct);
+  if (item.originalPrice > 0) item.originalPrice = reducePrice(item.originalPrice, pct);
+  // Same fields markupItem() treats as prices
+  if (item.discountType === 'Fixed' && item.discountAmount > 0) item.discountAmount = reducePrice(item.discountAmount, pct);
+  for (const v of item.variations || []) v.price = reducePrice(v.price, pct);
+  return { id: item.id, from, to: pricesOf(item) };
+});
+
+// Puts the exact old prices back in place. A price edited after the reduction (current ≠ to) is left alone.
+// Some live menus have two items with the same id, so each backup entry is used once. Returns items restored.
+export const revertPrices = (items, backup) => {
+  const left = [...backup];
+  let restored = 0;
+  for (const item of items) {
+    let i = left.findIndex((b) => b.id === item.id && b.to.price === item.price);
+    if (i < 0) i = left.findIndex((b) => b.id === item.id);
+    if (i < 0) continue; // added after the reduction
+    const [{ from, to }] = left.splice(i, 1);
+    if (item.price === to.price) restored += 1;
+    for (const f of PRICE_FIELDS) if (item[f] === to[f]) item[f] = from[f];
+    for (const v of item.variations || []) {
+      const k = to.variations.findIndex((x) => x.id === v.id);
+      if (k >= 0 && v.price === to.variations[k].price) v.price = from.variations[k].price;
+    }
+  }
+  return restored;
 };
 
 /**
- * Shift every item price of one restaurant's menu by its commission %. Commission % itself stays.
- * remove: price / (1 + pct) → customer pays the old restaurant price (₹100 at 30% → ₹77, customer ₹100)
- * add:    price × (1 + pct) → reverses remove (₹77 → ₹100, customer ₹130)
- * POST /api/admin/menu-catalog/restaurants/:id/remove-commission | add-commission
+ * POST /api/admin/menu-catalog/restaurants/:id/remove-commission
+ *   Cuts every item price by the restaurant's commission % and keeps the old prices on the menu.
+ *   Refused until reverted if already done, so a second click cannot cut twice. Commission % itself stays.
+ * POST /api/admin/menu-catalog/restaurants/:id/revert-commission
+ *   Puts those exact old prices back.
  * Only the live menu changes: past orders keep their own item prices (Order.items.price /
  * restaurantPrice), so old settlements and finance numbers are untouched.
- * Not idempotent: each run shifts prices again.
  */
-const shiftMenuPricesByCommission = (mode) => asyncHandler(async (req, res) => {
+const changeMenuPrices = (mode) => asyncHandler(async (req, res) => {
   const { restaurant, pct } = await loadRestaurantMenu(req.params.id);
   if (!restaurant) return errorResponse(res, 404, 'Restaurant not found');
-  if (!(pct > 0)) return errorResponse(res, 400, 'This restaurant has no commission set');
-  const menu = await Menu.findOne({ restaurant: restaurant._id });
+  const menu = await Menu.findOne({ restaurant: restaurant._id }).select('+priceBackup');
   if (!menu) return errorResponse(res, 404, 'Menu not found');
 
-  const factor = mode === 'add' ? 1 + pct / 100 : 1 / (1 + pct / 100);
-  const entries = allItems(menu);
-  for (const { item } of entries) {
-    item.price = scalePrice(item.price, factor);
-    if (item.originalPrice > 0) item.originalPrice = scalePrice(item.originalPrice, factor);
-    // Same fields markupItem() treats as prices
-    if (item.discountType === 'Fixed' && item.discountAmount > 0) item.discountAmount = scalePrice(item.discountAmount, factor);
-    for (const v of item.variations || []) v.price = scalePrice(v.price, factor);
+  const items = allItems(menu).map(({ item }) => item);
+  let message;
+  if (mode === 'remove') {
+    if (!(pct > 0 && pct < 100)) return errorResponse(res, 400, 'Commission must be between 1% and 99%');
+    if (menu.priceBackup) return errorResponse(res, 409, 'Commission is already removed from this menu. Revert it first.');
+    menu.priceBackup = reduceItemPrices(items, pct);
+    message = `Prices updated for ${items.length} items`;
+  } else {
+    if (!menu.priceBackup) return errorResponse(res, 400, 'Nothing to revert for this restaurant');
+    const restored = revertPrices(items, menu.priceBackup);
+    menu.priceBackup = undefined;
+    const kept = items.length - restored;
+    message = `Old prices restored for ${restored} items${kept ? `, ${kept} changed since then kept their price` : ''}`;
   }
   menu.markModified('sections');
   await menu.save();
@@ -158,19 +202,18 @@ const shiftMenuPricesByCommission = (mode) => asyncHandler(async (req, res) => {
       .map((key) => invalidateCachePattern(`menu:${key}*`)),
   );
 
-  logger.info(`Admin ${mode === 'add' ? 'added' : 'removed'} ${pct}% commission to menu prices for restaurant ${restaurant._id}`, {
+  logger.info(`Admin menu prices ${mode} (${pct}% commission) for restaurant ${restaurant._id}: ${message}`, {
     adminId: String(req.user?._id || ''),
-    items: entries.length,
   });
 
-  return successResponse(res, 200, `Prices updated for ${entries.length} items`, {
-    updated: entries.length,
+  return successResponse(res, 200, message, {
+    canRevert: mode === 'remove',
     items: catalogItems(menu.toObject(), pct),
   });
 });
 
-export const removeCommissionFromMenuPrices = shiftMenuPricesByCommission('remove');
-export const addCommissionToMenuPrices = shiftMenuPricesByCommission('add');
+export const removeCommissionFromMenuPrices = changeMenuPrices('remove');
+export const revertMenuPrices = changeMenuPrices('revert');
 
 /**
  * Get all pending food approval requests
